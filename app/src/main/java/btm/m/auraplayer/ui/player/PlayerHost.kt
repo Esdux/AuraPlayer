@@ -862,7 +862,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             }
         }
 
-        FullPlayerMetadataAndActionsLayer(
+        // 新两页 UI 由 CoverScreen 自带标题/歌手/收藏/更多，旧信息层不再渲染，避免重复
+        if (!appearance.pagerUi) FullPlayerMetadataAndActionsLayer(
             m = m,
             model = model,
             song = song,
@@ -3879,6 +3880,7 @@ private fun PlayerPagerUi(
             pager.settledPage == 0 && lyricsOpen -> onLyrics()
         }
     }
+    Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
         if (page == 0) {
             CoverScreen(
@@ -3926,6 +3928,32 @@ private fun PlayerPagerUi(
                 offsetMs = appearance.lyricOffsetMs.toLong(),
             )
         }
+    }
+
+    // 顶部横条即收起入口：新 UI 不再提供收起/全屏按钮
+    val dark = LocalPlayerSurfaceStyle.current.isDark
+    Box(
+        Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 8.dp)
+            .size(104.dp, 28.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClose,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .width(80.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = if (dark) .36f else .24f)),
+        )
+    }
     }
 }
 

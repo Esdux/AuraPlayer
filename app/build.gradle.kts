@@ -48,17 +48,20 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
-        externalNativeBuild {
-            cmake {
-                cppFlags += ""
-            }
-        }
+        // TEMP(验证 UI)：本机 SDK 缺 NDK/CMake，暂时跳过 native 构建（不影响 Kotlin 与 UI，
+        // 仅 USB 音频的 native 库不会被编译）
+        // externalNativeBuild {
+        //     cmake {
+        //         cppFlags += ""
+        //     }
+        // }
     }
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-        }
-    }
+    // TEMP(验证 UI)：同上，恢复时取消注释即可
+    // externalNativeBuild {
+    //     cmake {
+    //         path = file("src/main/cpp/CMakeLists.txt")
+    //     }
+    // }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
