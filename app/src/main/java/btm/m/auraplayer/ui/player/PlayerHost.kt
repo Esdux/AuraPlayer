@@ -80,6 +80,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.materialkolor.palettes.CorePalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -789,6 +790,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
+            showCover = !appearance.pagerUi,
         )
 
         if (m.coverflowActive && (stageVisible || prepareStage)) {
@@ -1381,6 +1383,8 @@ private fun FullPlayerArtworkLayer(
     motionVideoPath: String?,
     motionVideoAllowed: Boolean,
     model: AuraViewModel,
+    /** 新两页 UI 由 CoverScreen 自己画封面，这里只保留背景层 */
+    showCover: Boolean = true,
 ) {
     val immGeom = m.immGeom
     if (immGeom != null) {
@@ -1431,7 +1435,8 @@ private fun FullPlayerArtworkLayer(
                 .size(immCurW, immCurH)
                 .graphicsLayer {
                     translationX = m.miniShift
-                    this.alpha = m.miniAlpha * (1f - m.coverflowReveal) * m.shareChromeAlpha
+                    // 新两页 UI 下封面由 CoverScreen 绘制，这里整体隐去，避免与小封面重叠
+                    this.alpha = if (showCover) m.miniAlpha * (1f - m.coverflowReveal) * m.shareChromeAlpha else 0f
                 }
                 .then(if (m.shareChromeBlur > 0.dp) Modifier.blur(m.shareChromeBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
                 .playerTrackSwipe(appearance.swipeTracks && active && m.p < .01f && !m.coverflowActive, model::next, model::previous),
@@ -1536,7 +1541,7 @@ private fun FullPlayerArtworkLayer(
                     scaleY = sharedScale
                     translationX = m.miniShift
                     val portraitFullscreenHidden = m.fullscreen && !m.landscape && !m.coverflowActive
-                    this.alpha = m.miniAlpha * (if (portraitFullscreenHidden) 1f - m.e * (1f - m.p) else 1f) * m.coverflowSharedVis * m.shareChromeAlpha
+                    this.alpha = if (showCover) m.miniAlpha * (if (portraitFullscreenHidden) 1f - m.e * (1f - m.p) else 1f) * m.coverflowSharedVis * m.shareChromeAlpha else 0f
                 }
                 .then(if (m.shareChromeBlur > 0.dp) Modifier.blur(m.shareChromeBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
                 .playerTrackSwipe(appearance.swipeTracks && active && m.p < .01f && !m.fullscreen && !m.coverflowActive, model::next, model::previous),
@@ -3867,18 +3872,22 @@ private fun PlayerPagerUi(
     onMore: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val pager = rememberPagerState(initialPage = if (lyricsOpen) 1 else 0) { 2 }
-    // 外部 onLyrics()/恢复状态变化 → 跟到对应页
+    // 始终从封面页进入；之前按 lyricsOpen 决定初始页会让播放页直接停在歌词页
+    val pager = rememberPagerState(initialPage = 0) { 2 }
+    // 单向：外部意图 → 滚动。用 settledPage 比较，避免动画过程中反复触发
     LaunchedEffect(lyricsOpen) {
         val target = if (lyricsOpen) 1 else 0
-        if (pager.currentPage != target) pager.animateScrollToPage(target)
+        if (pager.settledPage != target) pager.animateScrollToPage(target)
     }
-    // 手滑落页 → 回写外部状态，避免下一次 onLyrics() 与实际页相反
-    LaunchedEffect(pager.settledPage) {
-        when {
-            pager.settledPage == 1 && !lyricsOpen -> onLyrics()
-            pager.settledPage == 0 && lyricsOpen -> onLyrics()
-        }
+    // 单向：手滑落页 → 回写外部意图。distinctUntilChanged 保证同一页只回写一次，
+    // 之前直接读 settledPage 会造成「回写 → 外部再驱滚动」的互相驱动，把页面锁死
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                if (page == 1 && !lyricsOpen) onLyrics()
+                if (page == 0 && lyricsOpen) onLyrics()
+            }
     }
     Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
@@ -3915,6 +3924,9 @@ private fun PlayerPagerUi(
         } else {
             LyricScreen(
                 title = song.title,
+                artist = song.artist,
+                artwork = song.artwork,
+                onMore = onMore,
                 lines = model.lyrics,
                 position = model.position,
                 isPlaying = model.playing,
