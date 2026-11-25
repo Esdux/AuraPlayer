@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -65,7 +64,7 @@ import btm.m.auraplayer.playback.StreamQuality
  * 进度条与时间，五个圆形控制按钮，底部四格工具条。
  *
  * 全部播放状态与交互均由参数注入，不读取 view model 或其它全局单例；
- * 前景色由 [ink] 指定，未指定时默认白色。
+ * 仅从 [LocalPlayerSurfaceStyle] 取默认前景色，调用方可直接用 [ink] 覆盖。
  */
 @Composable
 fun CoverScreen(
@@ -100,9 +99,9 @@ fun CoverScreen(
     downloadEnabled: Boolean = true,
     ink: Color = Color.Unspecified,
 ) {
-    // 项目里没有 LocalPlayerSurfaceStyle 这一层外观上下文，直接以传入 ink 为准，未指定时用白色
-    val resolvedInk = if (ink == Color.Unspecified) Color.White else ink
-    val isDark = resolvedInk.luminance() < .5f
+    val surface = LocalPlayerSurfaceStyle.current
+    val resolvedInk = if (ink == Color.Unspecified) surface.activeInk else ink
+    val isDark = surface.isDark
     val secondaryInk = resolvedInk.copy(alpha = .70f)
 
     var scrub by remember { mutableStateOf<Float?>(null) }

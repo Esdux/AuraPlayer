@@ -17,6 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
@@ -818,31 +820,46 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
         }
 
         if (chromeVisible) {
-            FullPlayerChromeAndLyricsLayer(
-                m = m,
-                model = model,
-                song = song,
-                appearance = appearance,
-                coverPalette = coverPalette,
-                expressive = expressive,
-                oneUi = oneUi,
-                backdrop = backdrop,
-                active = active,
-                lyricsOpen = lyricsOpen,
-                queueOpen = queueOpen,
-                queueBlend = queueBlend,
-                immersive = immersive,
-                isMultiWindow = isMultiWindow,
-                tiledChromeAlpha = tiledChromeVis.value,
-                textHeight = textHeight,
-                spatialTilt = if (appearance.spatialLyrics && p > 0f) spatialTilt.value else Offset.Zero,
-                shareTransition = shareTransition,
-                onClose = onClose,
-                onLyrics = onLyrics,
-                onQueue = onQueue,
-                onQualityMenuExpanded = { qualityMenuOpen = it },
-                openSharePage = openSharePage,
-            )
+            if (appearance.pagerUi) {
+                // 双页横滑：封面页 / 歌词页各自占满一屏，旧合并层不再叠加。
+                PlayerPagerUi(
+                    m = m,
+                    model = model,
+                    song = song,
+                    appearance = appearance,
+                    lyricsOpen = lyricsOpen,
+                    onClose = onClose,
+                    onLyrics = onLyrics,
+                    onQueue = onQueue,
+                    onMore = onMore,
+                )
+            } else {
+                FullPlayerChromeAndLyricsLayer(
+                    m = m,
+                    model = model,
+                    song = song,
+                    appearance = appearance,
+                    coverPalette = coverPalette,
+                    expressive = expressive,
+                    oneUi = oneUi,
+                    backdrop = backdrop,
+                    active = active,
+                    lyricsOpen = lyricsOpen,
+                    queueOpen = queueOpen,
+                    queueBlend = queueBlend,
+                    immersive = immersive,
+                    isMultiWindow = isMultiWindow,
+                    tiledChromeAlpha = tiledChromeVis.value,
+                    textHeight = textHeight,
+                    spatialTilt = if (appearance.spatialLyrics && p > 0f) spatialTilt.value else Offset.Zero,
+                    shareTransition = shareTransition,
+                    onClose = onClose,
+                    onLyrics = onLyrics,
+                    onQueue = onQueue,
+                    onQualityMenuExpanded = { qualityMenuOpen = it },
+                    openSharePage = openSharePage,
+                )
+            }
         }
 
         FullPlayerMetadataAndActionsLayer(
@@ -3828,4 +3845,88 @@ private fun localAudioText(model: AuraViewModel): String = model.localAudioDetai
         if (detail.bitrate > 0) add("${(detail.bitrate / 1000.0).roundToInt()} ${tr("kbps", "kb/s")}")
     }.joinToString(" · ")
 }?.takeIf(String::isNotBlank) ?: tr("audio_details_loading", "正在读取音频信息…")
+
+/**
+ * 播放页双页横滑：第 0 页封面（[CoverScreen]）、第 1 页歌词（[LyricScreen]）。
+ *
+ * 仅在 [NowPlayingConfig.pagerUi] 为真时由 FullPlayer 调用；两页各自 fillMaxSize，
+ * 原合并层（封面 + 信息 + 控制条）不再绘制，避免叠加。
+ * [m] 提供歌词页前景色（FullPlayerMetrics.lyricInk），其余布局由两屏各自处理。
+ */
+@Composable
+private fun PlayerPagerUi(
+    m: FullPlayerMetrics,
+    model: AuraViewModel,
+    song: btm.m.auraplayer.data.Song,
+    appearance: NowPlayingConfig,
+    lyricsOpen: Boolean,
+    onClose: () -> Unit,
+    onLyrics: () -> Unit,
+    onQueue: () -> Unit,
+    onMore: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(initialPage = if (lyricsOpen) 1 else 0) { 2 }
+    // 外部 onLyrics()/恢复状态变化 → 跟到对应页
+    LaunchedEffect(lyricsOpen) {
+        val target = if (lyricsOpen) 1 else 0
+        if (pager.currentPage != target) pager.animateScrollToPage(target)
+    }
+    // 手滑落页 → 回写外部状态，避免下一次 onLyrics() 与实际页相反
+    LaunchedEffect(pager.settledPage) {
+        when {
+            pager.settledPage == 1 && !lyricsOpen -> onLyrics()
+            pager.settledPage == 0 && lyricsOpen -> onLyrics()
+        }
+    }
+    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+        if (page == 0) {
+            CoverScreen(
+                // 无歌单名 API：退回专辑名，空则歌手名
+                playlistName = song.album.ifBlank { song.artist },
+                title = song.title,
+                artist = song.artist,
+                artwork = song.artwork,
+                playing = model.playing,
+                liked = model.isFavorite(song),
+                positionMs = model.position,
+                durationMs = model.duration.takeIf { it > 0L } ?: song.duration,
+                onCollapse = onClose,
+                onToggleFullscreen = {},
+                onSeek = { model.seekTo(it) },
+                onLike = { model.toggleFavorite(song) },
+                onComment = { /* TODO 评论页在播放器内暂无入口 */ },
+                onCyclePlaybackMode = { model.cyclePlaybackMode() },
+                onPrevious = { model.previous() },
+                onTogglePlay = { model.togglePlayback() },
+                onNext = { model.next() },
+                onOpenQueue = onQueue,
+                onOpenLyricPage = { scope.launch { pager.animateScrollToPage(1) } },
+                onAddToPlaylist = { /* TODO 加入歌单动作未接入 */ },
+                onDownload = { /* TODO 下载动作未接入 */ },
+                onMore = onMore,
+                modifier = Modifier.fillMaxSize(),
+                isQq = song.isQq,
+                playbackMode = model.playbackMode,
+                lyricsActive = pager.currentPage == 1,
+            )
+        } else {
+            LyricScreen(
+                title = song.title,
+                lines = model.lyrics,
+                position = model.position,
+                isPlaying = model.playing,
+                onCollapse = onClose,
+                onToggleFullscreen = {},
+                modifier = Modifier.fillMaxSize(),
+                ink = m.lyricInk,
+                // 播放器已有背景层：歌词页只挖空，不再自涂黑底
+                scrim = Color.Transparent,
+                anchorFraction = appearance.lyricAnchor,
+                offsetMs = appearance.lyricOffsetMs.toLong(),
+            )
+        }
+    }
+}
+
 
