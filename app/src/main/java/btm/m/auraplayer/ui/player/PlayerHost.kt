@@ -2038,6 +2038,9 @@ private fun FullPlayerChromeAndLyricsLayer(
                             horizontalPaddingDp = lyricHorizontalPadDp,
                             bgTextScale = bgLyricScale,
                         )
+                        // 「对齐位置」与「全局歌词偏移」在这里生效
+                        it.anchorFraction(appearance.lyricAnchor)
+                        it.lyricOffset(appearance.lyricOffsetMs.toLong())
                         it.position(model.position, model.playing)
                         it.onSeek = model::seekTo
                         it.onLongPress = { index -> openSharePage(index, it.rowBoundsInWindow(index)?.toComposeRect(), it.viewportBoundsInWindow().toComposeRect()) }
@@ -2405,8 +2408,12 @@ private fun FullPlayerMetadataAndActionsLayer(
     }
 
     if (m.alpha > 0f && m.p > 0f && queueBlend < .01f && m.controlsVisibility > .001f) {
+        // 歌词显示时按钮靠右下角（新歌词页的位置），其余情况维持封面左下
+        val lyricsShown = m.p > .5f
         val menuAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX
+        } else if (lyricsShown) {
+            m.w - m.margin - 44.dp
         } else if (m.squareCardFullscreen) {
             m.margin
         } else {
@@ -2427,7 +2434,8 @@ private fun FullPlayerMetadataAndActionsLayer(
             m.w,
             menuMaxTop,
             Modifier
-                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
+                // 提高混色强度：贴玻璃更透一点
+                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha * .86f }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
             onLyricMenuExpanded,
         )

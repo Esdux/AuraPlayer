@@ -172,6 +172,10 @@ class PlayerLyricView(context: Context) : View(context) {
     private var lastFrame = 0L
     private var playhead = 0L
     private var sampledAt = 0L
+    /** 聚焦行垂直位置（0..1），由「对齐位置」设置注入 */
+    private var anchorFraction = .35f
+    /** 全局歌词偏移（毫秒），由「全局歌词偏移」设置注入 */
+    private var offsetMs = 0L
     private var playing = false
     private var manual = 0f
     private var manualUntil = 0L
@@ -307,11 +311,31 @@ class PlayerLyricView(context: Context) : View(context) {
         horizontalInsetDp = inset
         rebuild()
     }
+    /**
+     * 聚焦行在歌词区域中的垂直位置（0 = 顶部，1 = 底部）。
+     * 原实现硬编码 0.15f，改为可配置以支持「对齐位置」设置。
+     */
+    fun anchorFraction(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (abs(next - anchorFraction) < 0.001f) return
+        anchorFraction = next
+        invalidate()
+    }
+
+    /** 全局歌词偏移（毫秒）：正值让歌词提前，负值延后 */
+    fun lyricOffset(ms: Long) {
+        if (offsetMs == ms) return
+        offsetMs = ms
+        invalidate()
+    }
+
     fun position(ms: Long, isPlaying: Boolean) {
+        // 全局偏移在入口处统一叠加，后续所有时间比较都用偏移后的值
+        val shifted = ms + offsetMs
         val now = SystemClock.uptimeMillis()
         val expected = playhead + if (playing) now - sampledAt else 0
-        if (abs(ms - expected) > 800) jumped = true
-        playhead = ms; sampledAt = now; playing = isPlaying
+        if (abs(shifted - expected) > 800) jumped = true
+        playhead = shifted; sampledAt = now; playing = isPlaying
         invalidate()
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -432,7 +456,7 @@ class PlayerLyricView(context: Context) : View(context) {
             if (focus >= 0) transition.rebase(singing, base, scroll, aim, next)
         }
         val sf = if (singing.count > 0) singing.last else index
-        val anchor = height * .15f
+        val anchor = height * anchorFraction
         if (sf != focus || groupChanged) {
             val target = singing.position(sf, base)
             if (focus < 0) { scroll.fill(target); aim.fill(target); next.fill(target) }

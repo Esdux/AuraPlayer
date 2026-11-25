@@ -1,0 +1,671 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package btm.m.auraplayer.ui.player
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE
+import btm.m.auraplayer.ROAMING_PLAYBACK_MODE
+import btm.m.auraplayer.R
+import btm.m.auraplayer.playback.StreamQuality
+
+/**
+ * 封面页（Now Playing 主视觉层）。
+ *
+ * 自上而下：顶部收起 / 当前歌单名 / 全屏切换，封面卡，标题与歌手、音质胶囊、收藏与评论，
+ * 进度条与时间，五个圆形控制按钮，底部四格工具条。
+ *
+ * 全部播放状态与交互均由参数注入，不读取 view model 或其它全局单例；
+ * 前景色由 [ink] 指定，未指定时默认白色。
+ */
+@Composable
+fun CoverScreen(
+    playlistName: String,
+    title: String,
+    artist: String,
+    artwork: String,
+    playing: Boolean,
+    liked: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    onCollapse: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onLike: () -> Unit,
+    onComment: () -> Unit,
+    onCyclePlaybackMode: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenLyricPage: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onDownload: () -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
+    quality: StreamQuality? = null,
+    isQq: Boolean = false,
+    playbackMode: Int = 0,
+    lyricsActive: Boolean = false,
+    queueOpen: Boolean = false,
+    downloadEnabled: Boolean = true,
+    ink: Color = Color.Unspecified,
+) {
+    // 项目里没有 LocalPlayerSurfaceStyle 这一层外观上下文，直接以传入 ink 为准，未指定时用白色
+    val resolvedInk = if (ink == Color.Unspecified) Color.White else ink
+    val isDark = resolvedInk.luminance() < .5f
+    val secondaryInk = resolvedInk.copy(alpha = .70f)
+
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    val baseFraction = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val shownFraction = scrub ?: baseFraction
+    val shownPosition = (shownFraction * durationMs).toLong()
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // 封面卡边长：min(80vw, 42vh)，再夹到实际剩余空间内，避免小窗溢出。
+        val coverTarget = minOf(maxWidth * .80f, maxHeight * .42f)
+        Column(Modifier.fillMaxSize()) {
+            // 1. 顶部一行：收起 / 歌单名 / 全屏
+            Row(
+                Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlyphButton(
+                    glyph = CoverGlyph.Collapse,
+                    label = "收起",
+                    buttonSize = 44.dp,
+                    glyphSize = 22.dp,
+                    tint = resolvedInk,
+                    background = Color.Transparent,
+                    onClick = onCollapse,
+                )
+                BasicText(
+                    text = playlistName,
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                    style = TextStyle(
+                        color = secondaryInk,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                GlyphButton(
+                    glyph = CoverGlyph.Expand,
+                    label = "全屏",
+                    buttonSize = 44.dp,
+                    glyphSize = 22.dp,
+                    tint = resolvedInk,
+                    background = Color.Transparent,
+                    onClick = onToggleFullscreen,
+                )
+            }
+
+            // 2. 封面卡：正方、28dp 圆角、阴影
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                BoxWithConstraints(contentAlignment = Alignment.Center) {
+                    val side = minOf(coverTarget, minOf(maxWidth * .92f, maxHeight))
+                    val radius = minOf(side / 6f, 28.dp)
+                    val shape = RoundedCornerShape(radius)
+                    Box(
+                        Modifier
+                            .size(side)
+                            .shadow(elevation = 22.dp, shape = shape, clip = false)
+                            .clip(shape),
+                    ) {
+                        Cover(uri = artwork, modifier = Modifier.fillMaxSize(), radius = radius)
+                    }
+                }
+            }
+
+            // 3. 标题 / 歌手 / 音质胶囊，右侧收藏与评论
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    BasicText(
+                        text = title,
+                        style = TextStyle(
+                            color = resolvedInk,
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(
+                            text = artist,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = TextStyle(color = secondaryInk, fontSize = 13.sp, lineHeight = 17.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val qualityText = quality?.let { qualityName(it, isQq) }
+                        if (!qualityText.isNullOrBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            QualityPill(qualityText, resolvedInk)
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconCircleButton(
+                        icon = if (liked) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite,
+                        label = if (liked) "取消收藏" else "收藏",
+                        buttonSize = 44.dp,
+                        tint = resolvedInk,
+                        selected = liked,
+                        onClick = onLike,
+                    )
+                    GlyphButton(
+                        glyph = CoverGlyph.Comment,
+                        label = "评论",
+                        buttonSize = 44.dp,
+                        glyphSize = 21.dp,
+                        tint = resolvedInk,
+                        background = Color.Transparent,
+                        onClick = onComment,
+                    )
+                }
+            }
+
+            // 4. 进度条与左右时间
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
+                CoverProgressBar(
+                    fraction = shownFraction,
+                    enabled = durationMs > 0L,
+                    label = "播放进度",
+                    accent = resolvedInk,
+                    track = resolvedInk.copy(alpha = if (isDark) .24f else .16f),
+                    modifier = Modifier.fillMaxWidth().height(26.dp),
+                    onChange = { scrub = it },
+                    onFinished = {
+                        val target = scrub
+                        scrub = null
+                        if (target != null && durationMs > 0L) onSeek((target * durationMs).toLong())
+                    },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TimeLabel(coverTimeText(shownPosition), resolvedInk.copy(alpha = .62f))
+                    TimeLabel(coverTimeText(durationMs), resolvedInk.copy(alpha = .62f))
+                }
+            }
+
+            // 5. 五个圆形按钮：模式 / 上一首 / 播放暂停 / 下一首 / 队列
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp).height(72.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircleControl(
+                    icon = coverModeIcon(playbackMode),
+                    label = coverModeLabel(playbackMode),
+                    buttonSize = 44.dp,
+                    ink = resolvedInk,
+                    isDark = isDark,
+                    onClick = onCyclePlaybackMode,
+                )
+                CircleControl(
+                    icon = R.drawable.ic_player_previous,
+                    label = "上一首",
+                    buttonSize = 48.dp,
+                    ink = resolvedInk,
+                    isDark = isDark,
+                    onClick = onPrevious,
+                )
+                CircleControl(
+                    icon = if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+                    label = if (playing) "暂停" else "播放",
+                    buttonSize = 64.dp,
+                    ink = resolvedInk,
+                    isDark = isDark,
+                    emphasis = true,
+                    onClick = onTogglePlay,
+                )
+                CircleControl(
+                    icon = R.drawable.ic_player_next,
+                    label = "下一首",
+                    buttonSize = 48.dp,
+                    ink = resolvedInk,
+                    isDark = isDark,
+                    onClick = onNext,
+                )
+                CircleControl(
+                    icon = if (queueOpen) R.drawable.ic_player_queue_on else R.drawable.ic_player_queue,
+                    label = "播放队列",
+                    buttonSize = 44.dp,
+                    ink = resolvedInk,
+                    isDark = isDark,
+                    selected = queueOpen,
+                    onClick = onOpenQueue,
+                )
+            }
+
+            // 6. 底部工具条：歌词页 / 加入列表 / 下载 / 更多，等分排布，留安全区 + 4dp
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(top = 2.dp, bottom = 4.dp)
+                    .height(46.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    IconCircleButton(
+                        icon = if (lyricsActive) R.drawable.ic_player_lyrics_on else R.drawable.ic_player_lyrics,
+                        label = "歌词页",
+                        buttonSize = 46.dp,
+                        tint = resolvedInk,
+                        selected = lyricsActive,
+                        isDark = isDark,
+                        onClick = onOpenLyricPage,
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    GlyphButton(
+                        glyph = CoverGlyph.AddToPlaylist,
+                        label = "加入列表",
+                        buttonSize = 46.dp,
+                        glyphSize = 21.dp,
+                        tint = resolvedInk,
+                        background = toolBackground(resolvedInk, isDark),
+                        onClick = onAddToPlaylist,
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    GlyphButton(
+                        glyph = CoverGlyph.Download,
+                        label = "下载",
+                        buttonSize = 46.dp,
+                        glyphSize = 21.dp,
+                        tint = resolvedInk.copy(alpha = if (downloadEnabled) .92f else .32f),
+                        background = toolBackground(resolvedInk, isDark),
+                        enabled = downloadEnabled,
+                        onClick = onDownload,
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    IconCircleButton(
+                        icon = R.drawable.ic_player_more,
+                        label = "更多",
+                        buttonSize = 46.dp,
+                        tint = resolvedInk,
+                        isDark = isDark,
+                        onClick = onMore,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 圆形控制按钮：圆形底 + drawable 图标，内部委托 [PlayerButton] 处理触摸与 tint。 */
+@Composable
+private fun CircleControl(
+    icon: Int,
+    label: String,
+    buttonSize: Dp,
+    ink: Color,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasis: Boolean = false,
+    selected: Boolean = false,
+) {
+    val background = when {
+        emphasis -> ink.copy(alpha = if (isDark) .16f else .10f)
+        selected -> ink.copy(alpha = if (isDark) .14f else .09f)
+        isDark -> Color.White.copy(alpha = .06f)
+        else -> ink.copy(alpha = .05f)
+    }
+    Box(
+        modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .background(background)
+            .then(if (selected) Modifier.semantics { this.selected = true } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        PlayerButton(
+            icon = icon,
+            label = label,
+            color = ink,
+            iconSize = buttonSize * (if (emphasis) .46f else .42f),
+            touchSize = buttonSize,
+            onClick = onClick,
+        )
+    }
+}
+
+/** drawable 图标按钮，用于收藏、歌词页与更多。 */
+@Composable
+private fun IconCircleButton(
+    icon: Int,
+    label: String,
+    buttonSize: Dp,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    isDark: Boolean = false,
+) {
+    Box(
+        modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .background(toolBackground(tint, isDark))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                if (selected) this.selected = true
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(icon),
+            contentDescription = null,
+            modifier = Modifier.size(buttonSize * .46f),
+            colorFilter = ColorFilter.tint(if (selected) tint else tint.copy(alpha = .90f)),
+        )
+    }
+}
+
+/** 自绘图标按钮，用于 drawable 中缺失的收起 / 全屏 / 评论 / 加入列表 / 下载。 */
+@Composable
+private fun GlyphButton(
+    glyph: CoverGlyph,
+    label: String,
+    buttonSize: Dp,
+    glyphSize: Dp,
+    tint: Color,
+    background: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    Box(
+        modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        GlyphIcon(glyph = glyph, color = tint, glyphSize = glyphSize)
+    }
+}
+
+@Composable
+private fun GlyphIcon(glyph: CoverGlyph, color: Color, glyphSize: Dp) {
+    Canvas(Modifier.size(glyphSize)) {
+        val w = size.width
+        val h = size.height
+        val strokeWidth = (minOf(w, h) * .10f).coerceAtLeast(1.dp.toPx())
+        val cap = StrokeCap.Round
+        val join = StrokeJoin.Round
+
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
+            drawLine(
+                color = color,
+                start = Offset(w * x1, h * y1),
+                end = Offset(w * x2, h * y2),
+                strokeWidth = strokeWidth,
+                cap = cap,
+            )
+        }
+
+        when (glyph) {
+            CoverGlyph.Collapse -> {
+                val chevron = Path().apply {
+                    moveTo(w * .28f, h * .40f)
+                    lineTo(w * .50f, h * .62f)
+                    lineTo(w * .72f, h * .40f)
+                }
+                drawPath(chevron, color, style = Stroke(strokeWidth, cap = cap, join = join))
+            }
+            CoverGlyph.Expand -> {
+                val inset = .21f
+                val len = .19f
+                line(.5f - inset, .5f - inset + len, .5f - inset, .5f - inset)
+                line(.5f - inset, .5f - inset, .5f - inset + len, .5f - inset)
+                line(.5f + inset - len, .5f - inset, .5f + inset, .5f - inset)
+                line(.5f + inset, .5f - inset, .5f + inset, .5f - inset + len)
+                line(.5f - inset, .5f + inset - len, .5f - inset, .5f + inset)
+                line(.5f - inset, .5f + inset, .5f - inset + len, .5f + inset)
+                line(.5f + inset - len, .5f + inset, .5f + inset, .5f + inset)
+                line(.5f + inset, .5f + inset, .5f + inset, .5f + inset - len)
+            }
+            CoverGlyph.Comment -> {
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(w * .13f, h * .16f),
+                    size = Size(w * .74f, h * .50f),
+                    cornerRadius = CornerRadius(w * .20f, h * .20f),
+                    style = Stroke(strokeWidth, cap = cap, join = join),
+                )
+                val tail = Path().apply {
+                    moveTo(w * .34f, h * .66f)
+                    lineTo(w * .30f, h * .87f)
+                    lineTo(w * .53f, h * .66f)
+                }
+                drawPath(tail, color, style = Stroke(strokeWidth, cap = cap, join = join))
+            }
+            CoverGlyph.AddToPlaylist -> {
+                line(.14f, .30f, .60f, .30f)
+                line(.14f, .49f, .60f, .49f)
+                line(.14f, .68f, .46f, .68f)
+                line(.79f, .34f, .79f, .62f)
+                line(.65f, .48f, .93f, .48f)
+            }
+            CoverGlyph.Download -> {
+                line(.50f, .16f, .50f, .56f)
+                val arrow = Path().apply {
+                    moveTo(w * .29f, h * .39f)
+                    lineTo(w * .50f, h * .60f)
+                    lineTo(w * .71f, h * .39f)
+                }
+                drawPath(arrow, color, style = Stroke(strokeWidth, cap = cap, join = join))
+                line(.24f, .83f, .76f, .83f)
+            }
+        }
+    }
+}
+
+/** 进度条：复用 [playerScrubGesture]，拖动过程只在本地更新，抬手才回调 onSeek。 */
+@Composable
+private fun CoverProgressBar(
+    fraction: Float,
+    enabled: Boolean,
+    label: String,
+    accent: Color,
+    track: Color,
+    modifier: Modifier = Modifier,
+    onChange: (Float) -> Unit,
+    onFinished: () -> Unit,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    Canvas(
+        modifier.playerScrubGesture(
+            enabled = enabled,
+            displayedValue = fraction,
+            label = label,
+            onDragStateChange = { dragging = it },
+            onChange = onChange,
+            onFinished = onFinished,
+        ),
+    ) {
+        val thickness = minOf(6.dp.toPx(), size.height * .36f)
+        val top = (size.height - thickness) / 2f
+        val corner = CornerRadius(thickness / 2f, thickness / 2f)
+        drawRoundRect(track, Offset(0f, top), Size(size.width, thickness), corner)
+        val fill = (size.width * fraction.coerceIn(0f, 1f)).coerceAtLeast(0f)
+        if (fill > .5f) {
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    listOf(accent.copy(alpha = .55f), accent),
+                ),
+                topLeft = Offset(0f, top),
+                size = Size(fill, thickness),
+                cornerRadius = corner,
+            )
+        }
+        if (enabled) {
+            val thumbRadius = (if (dragging) 7.dp else 5.dp).toPx()
+            val maxX = (size.width - thumbRadius).coerceAtLeast(thumbRadius)
+            val cx = fill.coerceIn(thumbRadius, maxX)
+            val cy = size.height / 2f
+            drawCircle(accent.copy(alpha = .20f), radius = thumbRadius * 2.1f, center = Offset(cx, cy))
+            drawCircle(accent, radius = thumbRadius, center = Offset(cx, cy))
+        }
+    }
+}
+
+@Composable
+private fun QualityPill(text: String, ink: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(ink.copy(alpha = .10f))
+            .padding(horizontal = 9.dp, vertical = 2.dp),
+    ) {
+        BasicText(
+            text = text,
+            style = TextStyle(
+                color = ink.copy(alpha = .78f),
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun TimeLabel(text: String, color: Color) {
+    BasicText(
+        text = text,
+        style = TextStyle(
+            color = color,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+        ),
+    )
+}
+
+private fun toolBackground(ink: Color, isDark: Boolean): Color =
+    if (isDark) Color.White.copy(alpha = .06f) else ink.copy(alpha = .05f)
+
+private fun coverModeIcon(mode: Int): Int = when (mode) {
+    1 -> R.drawable.ic_player_shuffle
+    2 -> R.drawable.ic_player_repeat_one
+    HEARTBEAT_PLAYBACK_MODE -> R.drawable.ic_player_heartbeat
+    ROAMING_PLAYBACK_MODE -> R.drawable.ic_player_roaming
+    else -> R.drawable.ic_player_repeat
+}
+
+private fun coverModeLabel(mode: Int): String = when (mode) {
+    1 -> "随机播放"
+    2 -> "单曲循环"
+    HEARTBEAT_PLAYBACK_MODE -> "心动模式"
+    ROAMING_PLAYBACK_MODE -> "漫游模式"
+    else -> "列表循环"
+}
+
+private fun coverTimeText(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return if (seconds < 10) "$minutes:0$seconds" else "$minutes:$seconds"
+}
+
+private enum class CoverGlyph { Collapse, Expand, Comment, AddToPlaylist, Download }
+
+@Composable
+private fun CoverScreenPreview() {
+    CoverScreen(
+        playlistName = "夜行歌单",
+        title = "Lemon",
+        artist = "米津玄師",
+        artwork = "",
+        playing = true,
+        liked = true,
+        positionMs = 73_000L,
+        durationMs = 255_000L,
+        onCollapse = {},
+        onToggleFullscreen = {},
+        onSeek = {},
+        onLike = {},
+        onComment = {},
+        onCyclePlaybackMode = {},
+        onPrevious = {},
+        onTogglePlay = {},
+        onNext = {},
+        onOpenQueue = {},
+        onOpenLyricPage = {},
+        onAddToPlaylist = {},
+        onDownload = {},
+        onMore = {},
+        quality = StreamQuality.LOSSLESS,
+        playbackMode = 2,
+        lyricsActive = false,
+        queueOpen = false,
+    )
+}

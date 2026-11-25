@@ -118,7 +118,12 @@ data class NowPlayingConfig(
     val openFromNotification: Boolean = true,
     val keepLyricsAwake: Boolean = false,
     val showAudioInfo: Boolean = true,
-    val swipeTracks: Boolean = true,
+    // 默认关闭：横向滑动交给「封面页/歌词页」的翻页手势，避免与切歌手势抢事件
+    val swipeTracks: Boolean = false,
+    /** 当前（聚焦）行在歌词区域中的垂直位置：0 顶部、1 底部 */
+    val lyricAnchor: Float = .35f,
+    /** 全局歌词偏移（毫秒）：正值提前、负值延后，限幅 ±5000 */
+    val lyricOffsetMs: Int = 0,
     val immersiveLyrics: Boolean = false,
     val immersiveSeconds: Int = 5,
     val fullscreenGlass: Boolean = true,
@@ -210,6 +215,7 @@ internal object NowPlayingCodec {
         put("coverAnimation", c.coverAnimation.name); put("immersiveCover", c.immersiveCover); put("showVolume", c.showVolume)
         put("openFromNotification", c.openFromNotification); put("keepLyricsAwake", c.keepLyricsAwake)
         put("showAudioInfo", c.showAudioInfo); put("swipeTracks", c.swipeTracks)
+        put("lyricAnchor", c.lyricAnchor.toDouble()); put("lyricOffsetMs", c.lyricOffsetMs)
         put("immersiveLyrics", c.immersiveLyrics); put("immersiveSeconds", c.immersiveSeconds)
         put("fullscreenGlass", c.fullscreenGlass); put("materialBackground", c.materialBackground.name)
         put("materialColorMix", c.materialColorMix); put("glowProgress", c.glowProgress.name)
@@ -269,6 +275,8 @@ internal object NowPlayingCodec {
             keepLyricsAwake = j.optBoolean("keepLyricsAwake", defaults.keepLyricsAwake),
             showAudioInfo = j.optBoolean("showAudioInfo", defaults.showAudioInfo),
             swipeTracks = j.optBoolean("swipeTracks", defaults.swipeTracks),
+            lyricAnchor = j.optDouble("lyricAnchor", defaults.lyricAnchor.toDouble()).toFloat(),
+            lyricOffsetMs = j.optInt("lyricOffsetMs", defaults.lyricOffsetMs),
             immersiveLyrics = j.optBoolean("immersiveLyrics", defaults.immersiveLyrics),
             immersiveSeconds = j.optInt("immersiveSeconds", defaults.immersiveSeconds).coerceIn(0, 30),
             fullscreenGlass = j.optBoolean("fullscreenGlass", defaults.fullscreenGlass),

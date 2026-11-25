@@ -228,6 +228,22 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 SwitchPreference(tr("player_open_notification", "从媒体通知进入时显示正在播放界面"), checked = state.openFromNotification) { value -> store.update { it.copy(openFromNotification = value) } }
                 SwitchPreference(tr("player_show_audio_info", "正在播放界面显示音频信息"), checked = state.showAudioInfo) { value -> store.update { it.copy(showAudioInfo = value) } }
                 SwitchPreference(tr("player_swipe_tracks", "左右滑动切歌"), checked = state.swipeTracks) { value -> store.update { it.copy(swipeTracks = value) } }
+                SliderPreference(
+                    tr("player_lyric_anchor", "当前行在歌词区域的位置"),
+                    state.lyricAnchor,
+                    0f..1f,
+                    "${(state.lyricAnchor * 100).roundToInt()}%",
+                    steps = 99,
+                    defaultValue = 0.35f,
+                ) { value -> store.update { it.copy(lyricAnchor = value) } }
+                SliderPreference(
+                    tr("player_lyric_offset", "全局歌词偏移"),
+                    state.lyricOffsetMs.toFloat(),
+                    -5000f..5000f,
+                    "${state.lyricOffsetMs} ms",
+                    steps = 199,
+                    defaultValue = 0f,
+                ) { value -> store.update { it.copy(lyricOffsetMs = value.roundToInt()) } }
             }
         }
         item {
