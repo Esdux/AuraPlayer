@@ -790,8 +790,9 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
-            // 仅在「播放页已展开」时让新 UI 接管封面；折叠态的迷你播放条仍用这层封面
-            showCover = !(appearance.pagerUi && m.e > .5f),
+            // 始终保留旧层封面：它自带 mini → 播放页的位移/缩放插值，
+            // 新 UI 只在其位置留占位，展开动画天然连贯
+            showCover = true,
         )
 
         if (m.coverflowActive && (stageVisible || prepareStage)) {

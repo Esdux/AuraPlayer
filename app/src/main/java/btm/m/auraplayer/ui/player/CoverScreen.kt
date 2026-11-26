@@ -123,7 +123,8 @@ internal fun CoverScreen(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         // 封面卡边长：min(80vw, 42vh)，再夹到实际剩余空间内，避免小窗溢出。
-        val coverTarget = minOf(maxWidth * .80f, maxHeight * .42f)
+        // 占位高度需覆盖旧层封面实际展开后的高度（约 53% 屏高），否则信息会压在封面上
+        val coverTarget = minOf(maxWidth * .80f, maxHeight * .56f)
         // 与歌词页对齐：整体让出状态栏，横条位置一致
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // 1. 顶部一行：只有居中的歌单名（收起/全屏按钮已按要求移除，收起由顶部横条承担）
@@ -173,26 +174,21 @@ internal fun CoverScreen(
                 }
             }
 
-            // 2. 封面卡：正方、28dp 圆角、阴影
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            // 2. 封面卡：固定高度占位（封面由播放器旧层绘制），不再占用剩余空间
+            Box(Modifier.fillMaxWidth().height(coverTarget), contentAlignment = Alignment.Center) {
                 BoxWithConstraints(contentAlignment = Alignment.Center) {
                     val side = minOf(coverTarget, minOf(maxWidth * .92f, maxHeight))
                     val radius = minOf(side / 6f, 28.dp)
                     val shape = RoundedCornerShape(radius)
-                    Box(
-                        Modifier
-                            .size(side)
-                            .shadow(elevation = 22.dp, shape = shape, clip = false)
-                            .clip(shape),
-                    ) {
-                        Cover(uri = artwork, modifier = Modifier.fillMaxSize(), radius = radius)
-                    }
+                    // 纯尺寸占位：不画图、不投影，封面由播放器旧层绘制
+                    Box(Modifier.size(side))
                 }
             }
 
             // 3. 标题 / 歌手 / 音质胶囊，右侧收藏与评论
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp),
+                // 旧层封面由 mini 展开到更大尺寸，底部会比占位略低，这里补足间距
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 72.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -228,6 +224,9 @@ internal fun CoverScreen(
                     // 评论按钮已按要求移除
                 }
             }
+
+            // 余量放在信息与进度之间：信息紧贴封面，进度与控制贴底
+            Spacer(Modifier.weight(1f))
 
             // 4. 进度条：复用播放器原本的 PlayerProgressSection（含发光/拖拽/无障碍）
             if (model != null && song != null && appearance != null && coverPalette != null && backdrop != null) {
@@ -437,7 +436,8 @@ private fun IconCircleButton(
         Image(
             painter = painterResource(icon),
             contentDescription = null,
-            modifier = Modifier.size(buttonSize * .46f),
+            // 与其他工具按钮视觉等大（drawable 自带内边距，这里放大图标占比）
+            modifier = Modifier.size(buttonSize * .58f),
             colorFilter = ColorFilter.tint(if (selected) tint else tint.copy(alpha = .90f)),
         )
     }
