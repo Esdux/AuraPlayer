@@ -71,10 +71,13 @@ object KugouLyricSource {
             LyricSourceResult.logMiss(SOURCE, "no match")
             return@withContext null
         }
+        // 译文是独立候选（contenttype=1），KRC 本体不含译文，单独取一次再合并
+        val translation = runCatching { downloadTranslation(keyword, resolved, durationMs) }.getOrNull()
         val payload = LyricSourceResult.of(
             source = SOURCE,
             text = fetched.second,
             formatHint = if (fetched.first == "krc") "KRC" else "LRC",
+            translation = translation,
         )
         if (payload == null) {
             LyricSourceResult.logMiss(SOURCE, "no timed lines")
@@ -194,6 +197,33 @@ object KugouLyricSource {
         return ""
     }
 
+    /** 取 contenttype=1 的译文候选并下载成文本；没有则返回 null */
+    private fun downloadTranslation(keyword: String, hash: String, durationMs: Long): String? {
+        val found = get(searchUrl(keyword, hash, durationMs)) ?: return null
+        val candidates = org.json.JSONObject(found).optJSONArray("candidates") ?: return null
+        for (i in 0 until candidates.length()) {
+            val item = candidates.optJSONObject(i) ?: continue
+            if (item.optInt("contenttype") != 1) continue
+            val id = item.optString("id")
+            val accesskey = item.optString("accesskey")
+            if (id.isEmpty() || accesskey.isEmpty()) continue
+            val krc = item.optInt("krctype") == 1
+            val fmt = if (krc) "krc" else "lrc"
+            val url = "https://lyrics.kugou.com/download?ver=1&client=pc&charset=utf8" +
+                "&id=" + id + "&accesskey=" + accesskey + "&fmt=" + fmt
+            val payload = get(url) ?: continue
+            val content = org.json.JSONObject(payload).optString("content")
+            if (content.isEmpty()) continue
+            val bytes = Base64.decode(content, Base64.DEFAULT)
+            val text = if (krc) KrcDecoder.decode(bytes) else String(bytes, Charsets.UTF_8)
+            if (!text.isNullOrBlank()) {
+                Log.i(TAG, "trans ok fmt=" + fmt + " len=" + text.length)
+                return text
+            }
+        }
+        return null
+    }
+
     /**
      * 用酷狗 mobilecdn 搜索取 FileHash。
      * 注意是 http（https 版该接口会空响应），并且必须带 format=json&showtype=1。
@@ -212,7 +242,11 @@ object KugouLyricSource {
         val found = get(searchUrl(keyword, hash, durationMs)) ?: return null
         val candidates = org.json.JSONObject(found).optJSONArray("candidates") ?: return null
         if (candidates.length() == 0) return null
-        val item = candidates.getJSONObject(0)
+        // 候选里 contenttype=1 是单独的译文文件，主歌词取第一个非译文候选
+        val mainIndex = (0 until candidates.length()).firstOrNull {
+            candidates.optJSONObject(it)?.optInt("contenttype") != 1
+        } ?: 0
+        val item = candidates.getJSONObject(mainIndex)
         val id = item.optString("id")
         val accesskey = item.optString("accesskey")
         if (id.isEmpty() || accesskey.isEmpty()) return null

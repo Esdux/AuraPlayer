@@ -892,6 +892,9 @@ class PlayerLyricView(context: Context) : View(context) {
 
     var allowParentHorizontalSwipe = false
     private var downX = 0f
+    /** 双击歌词行 → 播放/暂停 */
+    var onDoubleTap: (() -> Unit)? = null
+    private var lastTapAt = 0L
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -933,6 +936,16 @@ class PlayerLyricView(context: Context) : View(context) {
                     manualUntil = now + 3000
                     tapSeekGuard.onTouchDragOrCancel()
                 } else if (!longPressTriggered) {
+                    // 双击优先：300ms 内的第二次抬起算双击，取消待定的单击跳转
+                    if (now - lastTapAt in 1L..300L) {
+                        lastTapAt = 0L
+                        tapSeekGuard.onTouchDragOrCancel()
+                        pendingSeekRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        pendingSeekRunnable = null
+                        onDoubleTap?.invoke()
+                        return true
+                    }
+                    lastTapAt = now
                     val hit = rowAt(event.y)
                     val targetMs = if (hit >= 0) source[hit].start.toLong() else null
                     when (val action = tapSeekGuard.onTouchTapUp(targetMs, now)) {

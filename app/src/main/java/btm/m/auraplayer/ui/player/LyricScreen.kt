@@ -84,6 +84,8 @@ fun LyricScreen(
     onMore: () -> Unit = {},
     /** 点击歌词行跳转播放进度 */
     onSeek: (Long) -> Unit = {},
+    /** 双击歌词行切换播放/暂停 */
+    onTogglePlayback: () -> Unit = {},
     /** 在歌词区向左滑时切回封面页（歌词 View 会吃掉水平拖动，这里主动触发） */
     onSwipeToCover: () -> Unit = {},
     /** 本页是否处于激活（可见）状态：为 false 时停止推进歌词，省 CPU */
@@ -179,6 +181,7 @@ fun LyricScreen(
                         // 未激活（不在歌词页）时不推进时间，避免后台持续重绘
                         if (active) it.position(position, isPlaying)
                         it.onSeek = onSeek
+                        it.onDoubleTap = onTogglePlayback
                         it.position(position, isPlaying)
                     },
                     modifier = Modifier.fillMaxSize(),

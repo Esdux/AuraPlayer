@@ -4043,6 +4043,7 @@ private fun PlayerPagerUi(
                 active = pager.settledPage == 1,
 
                 onSeek = { model.seekTo(it) },
+                onTogglePlayback = { model.togglePlayback() },
                 onSwipeToCover = { scope.launch { pager.animateScrollToPage(0) } },
             )
         }
