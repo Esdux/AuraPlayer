@@ -845,7 +845,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
         }
 
         if (chromeVisible) {
-            if (appearance.pagerUi) {
+            // 横屏本来就是「左封面+控件 / 右歌词滚动」的单页布局，不套用两页 Pager
+            if (appearance.pagerUi && !m.landscape) {
                 // 双页横滑：封面页 / 歌词页各自占满一屏，旧合并层不再叠加。
                 PlayerPagerUi(
                     m = m,
@@ -2228,7 +2229,7 @@ private fun FullPlayerMetadataAndActionsLayer(
     } else {
         // 与封面同高对齐：文字块顶部对齐封面顶部，两行在 44dp 内自然居中，
         // 不再依赖 measuredTextHeight（两行实测高度不准会让整块偏上/偏下）
-        val compactTextY = m.smallY
+        val compactTextY = m.smallY + 6.dp
         // 展开态：竖屏把标题/歌手放回进度条上方；横屏保持原有 titleY 不被牵连
         val expandedTextY = when {
             coverThemeDockLayout != null -> dockMetaY
