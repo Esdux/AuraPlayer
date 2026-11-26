@@ -2231,11 +2231,12 @@ private fun FullPlayerMetadataAndActionsLayer(
         // 与封面同高对齐：文字块顶部对齐封面顶部，两行在 44dp 内自然居中，
         // 不再依赖 measuredTextHeight（两行实测高度不准会让整块偏上/偏下）
         val compactTextY = m.smallY + 3.dp
-        // 展开态：标题/歌手紧贴封面下方（图二），横屏保持原有 titleY
+        // 展开态：标题/歌手落在进度条上方 21px（文字块底部距进度条约 21px），
+        // 横屏保持原有 titleY
         val expandedTextY = when {
             coverThemeDockLayout != null -> dockMetaY
             landscapeGeom != null -> m.titleY
-            else -> m.coverY + m.coverSize + 18.dp
+            else -> m.seekY - 55.dp - 21.dp
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
