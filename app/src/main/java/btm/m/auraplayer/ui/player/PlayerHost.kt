@@ -157,6 +157,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     var pagerLyricPage by remember { mutableStateOf(false) }
     // Pager 的连续滑动进度：驱动 lyricProgress，让封面/背景跟手插值
     var pagerProgress by remember { mutableFloatStateOf(0f) }
+    // CoverScreen 实测的进度条 y（dp）；跨分辨率定位标题用，不能用屏高比例
+    var seekTopDp by remember { mutableStateOf(0.dp) }
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
     // Pager 滑动进度跟手写进 lyricProgress（封面/背景随之插值）
@@ -535,6 +537,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         onLyricPageChange = { pagerLyricPage = it },
                         pagerProgress = pagerProgress,
                         onPagerProgress = { pagerProgress = it },
+                        seekTopDp = seekTopDp,
+                        onSeekTop = { seekTopDp = it },
                         onLyricMenuExpanded = { lyricMenuOpen = it },
                         miuixBackdrop = miuixBackdrop, onMore = onMoreActions,
                         spatialCoverRequested = spatialCoverRequested,
@@ -681,7 +685,10 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                        pagerLyricPage: Boolean = false,
                        onLyricPageChange: (Boolean) -> Unit = {},
                        pagerProgress: Float = 0f,
-                       onPagerProgress: (Float) -> Unit = {}) {
+                       onPagerProgress: (Float) -> Unit = {},
+                       /** CoverScreen 实测的进度条 y（dp），0 表示尚未测量 */
+                       seekTopDp: Dp = 0.dp,
+                       onSeekTop: (Dp) -> Unit = {}) {
     val song = model.current ?: return
     val context = LocalContext.current
     val activity = context as? android.app.Activity
@@ -866,6 +873,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                     onMore = onMore,
                     onLyricPageChange = onLyricPageChange,
                     onPagerProgress = onPagerProgress,
+                onSeekTop = onSeekTop,
                 )
             } else {
                 FullPlayerChromeAndLyricsLayer(
@@ -920,6 +928,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             onToggleSpatialCover = onToggleSpatialCover,
             onMore = onMore,
             onLyricMenuExpanded = onLyricMenuExpanded,
+            seekTopDp = seekTopDp,
         )
     }
 }
@@ -2138,6 +2147,8 @@ private fun FullPlayerMetadataAndActionsLayer(
     onToggleSpatialCover: () -> Unit,
     onMore: () -> Unit,
     onLyricMenuExpanded: (Boolean) -> Unit,
+    /** CoverScreen 实测的进度条 y（dp），0 表示未测到 */
+    seekTopDp: Dp = 0.dp,
 ) {
     val landscapeGeom = m.landscapeGeom
     val immGeom = m.immGeom
@@ -2240,8 +2251,9 @@ private fun FullPlayerMetadataAndActionsLayer(
             landscapeGeom != null -> m.titleY
             // 进度条实际位置由 CoverScreen 的 Column 从底部顶出，与 metrics.seekY 差约 109dp，
             // 不能直接拿 seekY 当锚点；按实测比例落到进度条上方 20px（0.717 × 屏高）
-            // 再上移 20px（20/2460 ≈ 0.008）→ 0.709
-            else -> m.h * 0.709f
+            // 优先用 CoverScreen 实测的进度条位置（跨分辨率正确）：
+            // 文字块 55dp + 留白 20px(≈7dp)；测不到才退回屏高比例
+            else -> if (seekTopDp > 0.dp) seekTopDp - 55.dp - 7.dp else m.h * 0.709f
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
@@ -3937,6 +3949,7 @@ private fun PlayerPagerUi(
     onLyricPageChange: (Boolean) -> Unit = {},
     /** 连续滑动进度（0 封面 / 1 歌词），每帧上报用于跟手 */
     onPagerProgress: (Float) -> Unit = {},
+    onSeekTop: (Dp) -> Unit = {},
 ) {
     // 始终从封面页进入；之前按 lyricsOpen 决定初始页会让播放页直接停在歌词页
     val pager = rememberPagerState(initialPage = 0) { 2 }
@@ -3967,6 +3980,7 @@ private fun PlayerPagerUi(
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
         if (page == 0) {
             CoverScreen(
+                onSeekTop = onSeekTop,
                 // 无歌单名 API：退回专辑名，空则歌手名
                 playlistName = song.album.ifBlank { song.artist },
                 title = song.title,

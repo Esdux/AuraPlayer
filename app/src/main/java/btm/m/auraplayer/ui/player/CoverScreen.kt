@@ -54,6 +54,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,6 +98,8 @@ internal fun CoverScreen(
     onDownload: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 上报进度条在窗口中的实际 y（dp），供旧层标题做绝对定位 */
+    onSeekTop: (androidx.compose.ui.unit.Dp) -> Unit = {},
     /** 播放器上下文：用于复用 PlayerProgressSection 等原有控件 */
     model: btm.m.auraplayer.AuraViewModel? = null,
     song: btm.m.auraplayer.data.Song? = null,
@@ -123,6 +127,7 @@ internal fun CoverScreen(
     val shownFraction = scrub ?: baseFraction
     val shownPosition = (shownFraction * durationMs).toLong()
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
         // 封面卡边长：min(80vw, 42vh)，再夹到实际剩余空间内，避免小窗溢出。
         // 占位高度需覆盖旧层封面实际展开后的高度（约 53% 屏高），否则信息会压在封面上
@@ -250,8 +255,13 @@ internal fun CoverScreen(
                     footerHeight = 20.dp,
                     horizontalInset = 20.dp,
                     onQualityMenuExpanded = {},
-                    // 进度条 + 控制行整块下沉 21px（≈7.3dp），不改布局流
-                    modifier = Modifier.fillMaxWidth().offset(y = 7.3.dp),
+                    // 进度条 + 控制行整块下沉 21px（≈7.3dp），不改布局流；
+                    // 顺便把在窗口中的实际 y 上报出去（不同分辨率下位置完全不同，不能用比例）
+                    modifier = Modifier.fillMaxWidth().offset(y = 7.3.dp)
+                        .onGloballyPositioned { coords ->
+                            val y = with(density) { coords.positionInRoot().y.toDp() }
+                            onSeekTop(y)
+                        },
                 )
             } else Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
                 CoverProgressBar(
