@@ -2,6 +2,7 @@
 package btm.m.auraplayer.ui.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -30,6 +31,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import btm.m.auraplayer.R
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -218,7 +221,22 @@ private fun LyricTopRow(
                 )
             }
         }
-        LyricBarButton(BarGlyph.More, ink, "更多", onMore)
+        // 用现成的 ic_player_more，不再自绘三个点
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMore)
+                .semantics { contentDescription = "更多" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_player_more),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(ink.copy(alpha = .9f)),
+            )
+        }
     }
 }
 
