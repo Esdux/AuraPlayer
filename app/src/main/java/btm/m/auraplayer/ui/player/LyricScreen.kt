@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import btm.m.auraplayer.R
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -79,6 +81,8 @@ fun LyricScreen(
     onMore: () -> Unit = {},
     /** 点击歌词行跳转播放进度 */
     onSeek: (Long) -> Unit = {},
+    /** 在歌词区向左滑时切回封面页（歌词 View 会吃掉水平拖动，这里主动触发） */
+    onSwipeToCover: () -> Unit = {},
     modifier: Modifier = Modifier,
     ink: Color = Color.White,
     scrim: Color = Color.Black,
@@ -136,7 +140,24 @@ fun LyricScreen(
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                // 歌词 View 会消费水平拖动，这里在 Compose 侧检测左滑并主动切页
+                .pointerInput(Unit) {
+                    var startX = 0f
+                    var startY = 0f
+                    detectDragGestures(
+                        onDragStart = { startX = it.x; startY = it.y },
+                        onDragEnd = { },
+                        onDrag = { change, drag ->
+                            val dx = change.position.x - startX
+                            val dy = kotlin.math.abs(change.position.y - startY)
+                            if (dx < -80f && kotlin.math.abs(dx) > dy * 1.5f) {
+                                onSwipeToCover()
+                                startX = change.position.x
+                            }
+                        },
+                    )
+                },
         ) {
             if (lines.isEmpty()) {
                 Text(

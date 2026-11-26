@@ -3965,6 +3965,7 @@ private fun PlayerPagerUi(
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
                 onSeek = { model.seekTo(it) },
+                onSwipeToCover = { scope.launch { pager.animateScrollToPage(0) } },
             )
         }
     }
