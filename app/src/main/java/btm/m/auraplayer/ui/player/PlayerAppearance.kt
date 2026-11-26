@@ -180,12 +180,13 @@ internal fun PlayerThemeBackground(
         (compactProgress * (1f - queueBlend)).coerceIn(0f, 1f)
     }
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(visible, animate, usesFlowingArt, usesMaterialWash, config.weather) {
-        if (!visible) {
+    // key 只留效果本身的开关：visible/animate 会随播放状态与交互变化，
+    // 放进 key 会让点按/暂停时 effect 重启，特效从头闪一帧（表现为「卡一下」）
+    LaunchedEffect(usesFlowingArt, usesMaterialWash, config.weather) {
+        if (!usesFlowingArt && !usesMaterialWash && config.weather == PlayerWeather.NONE) {
             phase = 0f
             return@LaunchedEffect
         }
-        if (!animate || (!usesFlowingArt && !usesMaterialWash && config.weather == PlayerWeather.NONE)) return@LaunchedEffect
         var last = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
