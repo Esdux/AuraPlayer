@@ -198,7 +198,8 @@ private fun LyricTopRow(
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (artwork.isNotBlank()) {
+        // 封面由播放器旧层绘制并连贯缩放到此处，这里只留同尺寸占位
+        if (false) {
             Cover(
                 uri = artwork,
                 modifier = Modifier.size(44.dp),

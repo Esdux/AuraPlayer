@@ -1111,13 +1111,14 @@ private fun rememberFullPlayerMetrics(
     val baseTitleY = coverY + coverSize + baseTitleGap
     val baseSeekY = maxOf(baseTitleY + baseTitleToSeek, h * .637f).coerceAtMost(seekCeiling)
     val normalTitleY = immGeom?.titleY ?: (coverY + coverSize + titleGap)
+    // 歌词页小封面：与新两页 UI 顶栏位置/尺寸一致（x=12dp、横条下方、44dp）
     val small = if (landscapeGeom != null) {
         landscapeGeom.lyricsCompactCoverSize
     } else {
-        minOf(if (compactWindow) 48.dp else 64.dp, coverSize * .44f) * .86f
+        44.dp
     }
-    val smallY = effectiveStatus + (if (compactWindow) 14.dp else 48.dp * PlayerPaddingScale)
-    val smallX = if (compactWindow) normalMargin else 26.dp * PlayerPaddingScale
+    val smallY = effectiveStatus + 28.dp
+    val smallX = 12.dp
     val normalSeekY = immGeom?.seekY ?: (normalTitleY + (baseSeekY - baseTitleY) * 0.92f).coerceAtMost(seekCeiling)
     val seekY = controlSize(fullCard.top + 64.dp, normalSeekY)
     val titleY = if (squareCardFullscreen && !landscape) fullCard.top + 14.dp else normalTitleY
