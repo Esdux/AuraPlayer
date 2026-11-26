@@ -790,7 +790,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
-            showCover = !appearance.pagerUi,
+            // 仅在「播放页已展开」时让新 UI 接管封面；折叠态的迷你播放条仍用这层封面
+            showCover = !(appearance.pagerUi && m.e > .5f),
         )
 
         if (m.coverflowActive && (stageVisible || prepareStage)) {
@@ -865,7 +866,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
         }
 
         // 新两页 UI 由 CoverScreen 自带标题/歌手/收藏/更多，旧信息层不再渲染，避免重复
-        if (!appearance.pagerUi) FullPlayerMetadataAndActionsLayer(
+        // 折叠态的迷你播放条需要这层的标题/歌手，展开态才交给新 UI
+        if (!appearance.pagerUi || m.e < .5f) FullPlayerMetadataAndActionsLayer(
             m = m,
             model = model,
             song = song,
