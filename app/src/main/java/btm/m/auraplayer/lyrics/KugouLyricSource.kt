@@ -183,9 +183,29 @@ object KugouLyricSource {
             Log.i(TAG, "hash=" + computed.take(8) + " size=" + size + " file=" + filePath)
             return computed
         }
+        // 在线曲没有本地文件算不出 hash，但 krcs 搜索强依赖它（只给 keyword 时候选恒空），
+        // 所以先用酷狗 mobilecdn 搜一遍拿 FileHash
+        val searched = searchOnlineHash(name)
+        if (searched.isNotEmpty()) {
+            Log.i(TAG, "hash from search=" + searched.take(8) + " name=" + name.take(40))
+            return searched
+        }
         Log.i(TAG, "hash unavailable name=" + name.take(40) + " file=" + (filePath ?: "none") + " -> keyword search")
         return ""
     }
+
+    /**
+     * 用酷狗 mobilecdn 搜索取 FileHash。
+     * 注意是 http（https 版该接口会空响应），并且必须带 format=json&showtype=1。
+     */
+    private fun searchOnlineHash(terms: String): String = runCatching {
+        val url = "http://mobilecdn.kugou.com/api/v3/search/song?keyword=" +
+            java.net.URLEncoder.encode(terms, "UTF-8") +
+            "&page=1&pagesize=3&format=json&showtype=1"
+        val body = get(url) ?: return@runCatching ""
+        org.json.JSONObject(body).optJSONObject("data")
+            ?.optJSONArray("info")?.optJSONObject(0)?.optString("hash").orEmpty()
+    }.getOrDefault("")
 
     /** 返回 (格式, 明文歌词)；未命中返回 null。 */
     private fun download(keyword: String, hash: String, durationMs: Long): Pair<String, String>? {
