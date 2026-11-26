@@ -2238,8 +2238,9 @@ private fun FullPlayerMetadataAndActionsLayer(
         val expandedTextY = when {
             coverThemeDockLayout != null -> dockMetaY
             landscapeGeom != null -> m.titleY
-            // 封面下方累计下移 200px（120 + 50 + 30 ≈ 77dp + 10.4dp ≈ 87dp）
-            else -> m.coverY + m.coverSize + 87.dp
+            // 进度条实际位置由 CoverScreen 的 Column 从底部顶出，与 metrics.seekY 差约 109dp，
+            // 不能直接拿 seekY 当锚点；按实测比例落到进度条上方 20px（0.717 × 屏高）
+            else -> m.h * 0.717f
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
