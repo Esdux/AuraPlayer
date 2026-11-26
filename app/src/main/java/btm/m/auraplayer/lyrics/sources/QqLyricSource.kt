@@ -159,6 +159,49 @@ object QqLyricSource {
         return legacy
     }
 
+    /** 带 zzc 签名的官方搜索，返回 songID 列表（按返回顺序） */
+    private fun signedSearch(terms: String): List<Long> {
+        val comm = JSONObject()
+            .put("ct", 11).put("cv", 1003006).put("v", 1003006)
+            .put("tmeAppID", "qqmusiclight").put("os_ver", "15")
+            .put("format", "json").put("inCharset", "utf-8").put("outCharset", "utf-8")
+        val param = JSONObject()
+            .put("search_id", "1").put("remoteplace", "search.android.keyboard")
+            .put("query", terms).put("page_num", 1).put("num_per_page", 8)
+            .put("search_type", 0).put("highlight", 0).put("nqc_flag", 0)
+            .put("page_id", 1).put("grp", 1)
+        val payload = JSONObject()
+            .put("comm", comm)
+            .put(
+                "request",
+                JSONObject().put("module", "music.search.SearchCgiService")
+                    .put("method", "DoSearchForQQMusicLite").put("param", param),
+            ).toString()
+        val sign = runCatching { QqSign.zzc(payload) }.getOrNull() ?: return emptyList()
+        val reply = runCatching {
+            Http.request(
+                "https://u.y.qq.com/cgi-bin/musics.fcg?sign=" + sign,
+                HTTP_TAG,
+                payload,
+                "User-Agent", "QQMusic 14090008(android 15)",
+                "Referer", "https://y.qq.com",
+                "Content-Type", "application/json",
+                "Cookie", "tmeLoginType=-1;",
+            )
+        }.getOrNull() ?: return emptyList()
+        val text = reply.text() ?: return emptyList()
+        return runCatching {
+            val songs = JSONObject(text).optJSONObject("request")?.optJSONObject("data")
+                ?.optJSONObject("body")?.optJSONArray("item_song") ?: return emptyList()
+            buildList {
+                for (i in 0 until songs.length()) {
+                    val id = songs.optJSONObject(i)?.optLong("id", 0L) ?: 0L
+                    if (id > 0L) add(id)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     /** 按名搜索，只取最高分那条的 id（搜索本身失败不影响后续老路径）。 */
     private fun searchIds(
         title: String,
@@ -168,19 +211,15 @@ object QqLyricSource {
     ): List<Long> {
         val terms = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
         if (terms.isBlank()) return emptyList()
-        val answered = booleanArrayOf(false)
-        val found = runCatching { QqLyrics.search(terms, answered) }.getOrNull() ?: emptyList()
-        hits[0] = found.size
-        val pick = runCatching { LyricMatch.best(found, LyricMatch.Wanted(query)) }.getOrNull()
-        val id = pick?.candidate?.id?.trim()?.toLongOrNull()
+        // 官方搜索需要 zzc 签名（musics.fcg），未签名的 musicu.fcg 搜索恒 0 命中
+        val ids = signedSearch(terms)
+        hits[0] = ids.size
+        val id = ids.firstOrNull { it > 0L }
         Log.i(
             TAG,
-            "qq-qrc search terms=" + terms + " answered=" + answered[0] + " hits=" + found.size +
-                " pick=" + (id ?: 0L) + " score=" + (pick?.score ?: -1) +
-                " pass=" + (pick != null && pick.passes()),
+            "qq-qrc signed search terms=" + terms + " hits=" + ids.size + " pick=" + (id ?: 0L),
         )
-        if (id == null || id <= 0L) return emptyList()
-        return listOf(id)
+        return if (id == null) emptyList() else listOf(id)
     }
 
     /**
@@ -253,7 +292,8 @@ object QqLyricSource {
         param.put("crypt", 1).put("qrc", 1).put("trans", 1).put("roma", 1)
         param.put("cv", 2111).put("ct", 19).put("type", 0)
         param.put("qrc_t", 0).put("trans_t", 0).put("roma_t", 0).put("lrc_t", 0)
-        param.put("interval", (durationMs / 1000L).coerceAtLeast(0L))
+        // interval 必须为 0：实测非 0 时服务端按「名字+时长」严格匹配会返回空歌词
+        param.put("interval", 0)
         val comm = JSONObject()
             .put("ct", 11).put("cv", 14090008).put("v", 14090008)
             .put("chid", "10003505").put("os_ver", "15").put("phonetype", "24122RKC7C")
@@ -322,7 +362,7 @@ object QqLyricSource {
             .put("trans_t", 0)
             .put("roma_t", 0)
             .put("lrc_t", 0)
-            .put("interval", (durationMs / 1000L).coerceAtLeast(0L))
+            .put("interval", 0)
         if (artist.isNotBlank()) param.put("singerName", b64(artist))
         if (album.isNotBlank()) param.put("albumName", b64(album))
 
