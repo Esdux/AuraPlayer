@@ -2226,9 +2226,15 @@ private fun FullPlayerMetadataAndActionsLayer(
         val compactMetaY = landscapeGeom.lyricsCompactCoverY + (landscapeGeom.lyricsCompactCoverSize - measuredTextHeight * .86f) / 2
         lerp(normalMetaY, compactMetaY, m.p)
     } else {
-        // 歌名块严格垂直居中于封面（去掉 0.78 系数带来的偏上）
-        val compactTextY = m.smallY + (m.small - measuredTextHeight) / 2
-        val expandedTextY = if (coverThemeDockLayout != null) dockMetaY else m.titleY
+        // 与封面同高对齐：文字块顶部对齐封面顶部，两行在 44dp 内自然居中，
+        // 不再依赖 measuredTextHeight（两行实测高度不准会让整块偏上/偏下）
+        val compactTextY = m.smallY
+        // 展开态：竖屏把标题/歌手放回进度条上方；横屏保持原有 titleY 不被牵连
+        val expandedTextY = when {
+            coverThemeDockLayout != null -> dockMetaY
+            landscapeGeom != null -> m.titleY
+            else -> m.seekY - 76.dp
+        }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
     val fullTextWidth = if (landscapeGeom != null) {
@@ -4010,6 +4016,7 @@ private fun PlayerPagerUi(
                 lyricTheme = appearance.lyricTheme,
                 // 只在歌词页推进歌词，封面页时暂停渲染
                 active = pager.settledPage == 1,
+
                 onSeek = { model.seekTo(it) },
                 onSwipeToCover = { scope.launch { pager.animateScrollToPage(0) } },
             )

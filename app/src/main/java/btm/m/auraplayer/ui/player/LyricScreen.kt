@@ -86,6 +86,8 @@ fun LyricScreen(
     onSwipeToCover: () -> Unit = {},
     /** 本页是否处于激活（可见）状态：为 false 时停止推进歌词，省 CPU */
     active: Boolean = true,
+    /** 底部让位：歌词止于进度条上方（0 表示铺到屏幕底） */
+    bottomInset: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp(0f),
     modifier: Modifier = Modifier,
     ink: Color = Color.White,
     scrim: Color = Color.Black,
@@ -143,7 +145,8 @@ fun LyricScreen(
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .padding(bottom = bottomInset),
         ) {
             if (lines.isEmpty()) {
                 Text(
