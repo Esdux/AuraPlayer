@@ -62,22 +62,11 @@ object QqLyricSource {
     /** 手动匹配用：QQ 音乐按名搜索的候选。 */
     suspend fun list(terms: String): List<LyricSourceHub.HubCandidate> = withContext(Dispatchers.IO) {
         runCatching {
-            val answered = booleanArrayOf(false)
-            val found = QqLyrics.search(terms, answered).orEmpty()
-            Log.i(
-                TAG,
-                "qq search terms=" + terms + " answered=" + answered[0] + " hits=" + found.size,
-            )
-            found.map { candidate ->
-                LyricSourceHub.HubCandidate(
-                    source = SOURCE,
-                    id = candidate.id,
-                    title = candidate.title,
-                    artist = candidate.artist,
-                    album = candidate.album,
-                    durationMs = candidate.durationMs,
-                )
-            }
+            // 候选必须走签名搜索：未签名的 QqLyrics.search 对日文/冷门曲恒 0 命中，
+            // 手动匹配页因此永远看不到 QQ
+            val found = signedCandidates(terms)
+            Log.i(TAG, "qq list terms=" + terms + " hits=" + found.size)
+            found
         }.getOrElse { error ->
             LyricSourceResult.logMiss(SOURCE, "search failed: " + error)
             emptyList()
@@ -157,6 +146,70 @@ object QqLyricSource {
         }
         LyricSourceResult.logLine(legacy.result)
         return legacy
+    }
+
+    /** 签名搜索，返回完整候选（含标题/歌手/专辑/时长），供手动匹配列表使用 */
+    private fun signedCandidates(terms: String): List<LyricSourceHub.HubCandidate> {
+        val comm = JSONObject()
+            .put("ct", 11).put("cv", 1003006).put("v", 1003006)
+            .put("tmeAppID", "qqmusiclight").put("os_ver", "15")
+            .put("format", "json").put("inCharset", "utf-8").put("outCharset", "utf-8")
+        val param = JSONObject()
+            .put("search_id", "1").put("remoteplace", "search.android.keyboard")
+            .put("query", terms).put("page_num", 1).put("num_per_page", 8)
+            .put("search_type", 0).put("highlight", 0).put("nqc_flag", 0)
+            .put("page_id", 1).put("grp", 1)
+        val payload = JSONObject()
+            .put("comm", comm)
+            .put("request", JSONObject().put("module", "music.search.SearchCgiService")
+                .put("method", "DoSearchForQQMusicLite").put("param", param))
+            .toString()
+        val sign = runCatching { QqSign.zzc(payload) }.getOrNull() ?: return emptyList()
+        val reply = runCatching {
+            Http.request(
+                "https://u.y.qq.com/cgi-bin/musics.fcg?sign=" + sign,
+                HTTP_TAG,
+                payload,
+                "User-Agent", "QQMusic 14090008(android 15)",
+                "Referer", "https://y.qq.com",
+                "Content-Type", "application/json",
+                "Cookie", "tmeLoginType=-1;",
+            )
+        }.getOrNull() ?: return emptyList()
+        val text = reply.text() ?: return emptyList()
+        return runCatching {
+            val songs = JSONObject(text).optJSONObject("request")?.optJSONObject("data")
+                ?.optJSONObject("body")?.optJSONArray("item_song") ?: return emptyList()
+            buildList {
+                for (i in 0 until songs.length()) {
+                    val item = songs.optJSONObject(i) ?: continue
+                    val id = item.optLong("id", 0L)
+                    if (id <= 0L) continue
+                    val singers = item.optJSONArray("singer")
+                    val artist = buildString {
+                        if (singers != null) {
+                            for (k in 0 until singers.length()) {
+                                val name = singers.optJSONObject(k)?.optString("name").orEmpty()
+                                if (name.isNotBlank()) {
+                                    if (isNotEmpty()) append(" / ")
+                                    append(name)
+                                }
+                            }
+                        }
+                    }
+                    add(
+                        LyricSourceHub.HubCandidate(
+                            source = SOURCE,
+                            id = id.toString(),
+                            title = item.optString("name"),
+                            artist = artist,
+                            album = item.optJSONObject("album")?.optString("name").orEmpty(),
+                            durationMs = item.optLong("interval", 0L) * 1000L,
+                        ),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     /** 带 zzc 签名的官方搜索，返回 songID 列表（按返回顺序） */

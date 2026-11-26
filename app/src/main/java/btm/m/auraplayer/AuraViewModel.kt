@@ -1250,7 +1250,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             old.value.job?.cancel(); cloudContents.remove(old.key)
         }
         pushCollection(MusicCollection(if (playlist.provider == PROVIDER_QQ) "cloud:qq:${playlist.id}" else "cloud:${playlist.id}", playlist.name, "", content.songs, playlist.artwork), content)
-        if (content.songs.isEmpty() && !content.failed) loadCloudSongs(content)
+        if (content.songs.isEmpty() && !content.failed) {
+            if (content.source == "playlist") restoreCachedPlaylist(content) else loadCloudSongs(content)
+        }
     }
 
     fun openCloudHomeItem(item: CloudHomeItem) {
@@ -1410,7 +1412,34 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         collectionDestinations[activeCollectionId]?.cloud = content
         loadCloudSongs(content, refresh = true)
     }
-    private fun loadCloudSongs(content: CloudPlaylistContent, refresh: Boolean = false) {
+    /**
+     * 歌单缓存先行：命中即填进 content 让列表立刻有内容，随后后台强制刷新一页。
+     * 刷新失败时保留缓存、不弹错误，并把缓存标注 stale。
+     */
+    private fun restoreCachedPlaylist(content: CloudPlaylistContent) {
+        val generation = cloudGeneration
+        val playlist = content.playlist
+        content.loading = true
+        content.job = viewModelScope.launch {
+            val cached = runCatching { PlaylistCache.load(app, playlist.id, false, playlist.provider) }.getOrNull()
+            content.loading = false
+            if (generation != cloudGeneration || content.songs.isNotEmpty()) return@launch
+            val hits = cached?.songs.orEmpty()
+            if (hits.isNotEmpty()) {
+                content.songs = hits
+                content.total = maxOf(cached?.total ?: 0, hits.size)
+                content.loadedAt = cached?.fetchedAt ?: 0L
+                content.hasMore = true
+                knownSongs.putAll(hits.associateBy { it.key })
+                loadCloudSongs(content, refresh = true, silentFailure = true)
+            } else {
+                loadCloudSongs(content)
+            }
+        }
+    }
+
+    /** [silentFailure] 为真时刷新失败不报错：缓存已经把列表显示出来了，断网就当离线读 */
+    private fun loadCloudSongs(content: CloudPlaylistContent, refresh: Boolean = false, silentFailure: Boolean = false) {
         if (!cloudEnabled || content.loading || !content.hasMore) return
         val generation = cloudGeneration
         val rankType = if (listeningRankWeek) 1 else 0
@@ -1447,6 +1476,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 page.total?.let { content.total = it }
                 if (page.total == null) content.total = maxOf(content.total, content.songs.size)
                 knownSongs.putAll(newSongs.associateBy { it.key })
+                if (content.source == "playlist" && content.songs.isNotEmpty()) {
+                    PlaylistCache.save(app, content.playlist, content.songs, content.total, content.hasMore)
+                }
                 if (content.source == "album" && page.items.isNotEmpty()) {
                     albumTracksCache[content.playlist.id] = page.items
                     val update = mapOf(content.playlist.id to page.items)
@@ -1463,7 +1495,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (generation == cloudGeneration) { content.failed = true; cloudFailure(e) }
+                if (generation == cloudGeneration) {
+                    content.failed = true
+                    if (content.songs.isNotEmpty() && content.source == "playlist") {
+                        PlaylistCache.markStale(app, content.playlist.id, content.playlist.provider)
+                    }
+                    if (!silentFailure) cloudFailure(e)
+                }
             }
             finally { content.loading = false }
             // An unavailable slice can be empty despite further IDs being available.
