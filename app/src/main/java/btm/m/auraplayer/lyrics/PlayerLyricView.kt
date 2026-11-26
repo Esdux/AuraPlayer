@@ -950,9 +950,16 @@ class PlayerLyricView(context: Context) : View(context) {
                     val targetMs = if (hit >= 0) source[hit].start.toLong() else null
                     when (val action = tapSeekGuard.onTouchTapUp(targetMs, now)) {
                         is TapSeekAction.SeekNow -> {
-                            onSeek(action.targetMs)
-                            manual = 0f
-                            manualUntil = 0L
+                            // 也走延迟：双击的第一次抬起若立即跳转，双击就变成「先跳再暂停」
+                            pendingSeekRunnable?.let { longPressHandler.removeCallbacks(it) }
+                            val immediate = Runnable {
+                                pendingSeekRunnable = null
+                                onSeek(action.targetMs)
+                                manual = 0f
+                                manualUntil = 0L
+                            }
+                            pendingSeekRunnable = immediate
+                            longPressHandler.postDelayed(immediate, 260L)
                         }
                         is TapSeekAction.ScheduleSeek -> {
                             if (manual != 0f || manualUntil > now) {

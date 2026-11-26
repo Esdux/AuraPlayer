@@ -1054,7 +1054,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             btm.m.auraplayer.playback.PlaybackAudioCache.trimToLimit(app, clamped * 1024L * 1024L)
         }
     }
-    fun togglePlayback() { controller?.let { if (it.playWhenReady) it.pause() else it.play() } }
+    fun togglePlayback() {
+        val player = controller ?: return
+        // 乐观更新：MediaController 的 play/pause 回调要等一个来回，
+        // 不先翻转的话按钮会先显示旧图标再跳回来（看起来像「卡一下」）
+        val next = !player.playWhenReady
+        playing = next
+        if (next) player.play() else player.pause()
+    }
     fun next() { controller?.seekToNextMediaItem() }
     fun previous() { controller?.seekToPrevious() }
     fun enqueueNext(song: Song) {
