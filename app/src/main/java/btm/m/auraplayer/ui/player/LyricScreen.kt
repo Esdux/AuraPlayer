@@ -140,24 +140,7 @@ fun LyricScreen(
         Box(
             Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                // 歌词 View 会消费水平拖动，这里在 Compose 侧检测左滑并主动切页
-                .pointerInput(Unit) {
-                    var startX = 0f
-                    var startY = 0f
-                    detectDragGestures(
-                        onDragStart = { startX = it.x; startY = it.y },
-                        onDragEnd = { },
-                        onDrag = { change, drag ->
-                            val dx = change.position.x - startX
-                            val dy = kotlin.math.abs(change.position.y - startY)
-                            if (dx < -80f && kotlin.math.abs(dx) > dy * 1.5f) {
-                                onSwipeToCover()
-                                startX = change.position.x
-                            }
-                        },
-                    )
-                },
+                .weight(1f),
         ) {
             if (lines.isEmpty()) {
                 Text(
@@ -171,6 +154,8 @@ fun LyricScreen(
                     factory = { PlayerLyricView(it) },
                     update = {
                         it.lyricTheme(lyricTheme)
+                        // 让水平拖动交回父级 Pager（歌词 View 只保留纵向滚动与点击）
+                        it.allowParentHorizontalSwipe = true
                         it.inkColor(ink.toArgb())
                         it.submit(
                             lines = lines,
