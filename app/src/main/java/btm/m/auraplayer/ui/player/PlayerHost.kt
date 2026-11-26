@@ -174,7 +174,11 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         if (!gesturing && !shareOpening) expansion.animateTo(if (open) 1f else 0f, spring(.88f, 300f, visibilityThreshold = .0005f))
     }
     LaunchedEffect(compactOpen, shareOpening) {
-        if (!gesturing && !shareOpening) lyricProgress.animateTo(if (compactOpen) 1f else 0f, spring(.86f, 280f, visibilityThreshold = .0005f))
+        // pagerUi 下 lyricProgress 由 Pager 的实时滑动进度驱动（见 PlayerPagerUi.onProgress），
+        // 这样封面/背景能跟手，切回封面页也能立即恢复，不会卡在缩小态
+        if (!gesturing && !shareOpening && !appearance.pagerUi) {
+            lyricProgress.animateTo(if (compactOpen) 1f else 0f, spring(.86f, 280f, visibilityThreshold = .0005f))
+        }
     }
     LaunchedEffect(queueOpen, lyricsOpen) {
         queueBlend.animateTo(if (queueOpen) 1f else 0f, tween(280, easing = FastOutSlowInEasing))
@@ -790,9 +794,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
-            // 旧层封面始终绘制：保证迷你条→封面页的连贯动画与封面页正常显示。
-            // 已知瑕疵：歌词页会保留一张收缩小卡（后续用 pager 页状态精确门控再修）
-            showCover = true,
+            // 歌词页不画旧层封面；封面页/迷你条照常（连贯入场待 pager 状态提升后再启用）
+            showCover = !(appearance.pagerUi && lyricsOpen),
         )
 
         if (m.coverflowActive && (stageVisible || prepareStage)) {
@@ -873,9 +876,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
         }
 
         // 新两页 UI 由 CoverScreen 自带标题/歌手/收藏/更多，旧信息层不再渲染，避免重复
-        // 标题/歌手同样交给旧层：它自带 mini → 播放页 的位移插值，
-        // 新 UI 只放透明占位，避免展开到一半硬切造成瞬移
-        FullPlayerMetadataAndActionsLayer(
+        // 展开态交给新 UI（旧层在歌词页会重复画标题）；折叠态仍用旧层显示迷你条信息
+        if (!appearance.pagerUi || m.e < .5f) FullPlayerMetadataAndActionsLayer(
             m = m,
             model = model,
             song = song,
@@ -2456,6 +2458,9 @@ private fun FullPlayerMetadataAndActionsLayer(
         }
         val menuAnchorY = if (landscapeGeom != null) {
             landscapeGeom.usableBottom - 46.dp
+        } else if (m.p > .5f) {
+            // 歌词页：悬浮球贴右下角（原来贴进度条上方，垂直居中偏上）
+            m.h - m.portraitNav - 56.dp
         } else {
             m.seekY - 50.dp
         }
@@ -3889,9 +3894,10 @@ private fun PlayerPagerUi(
     onQueue: () -> Unit,
     onMore: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     // 始终从封面页进入；之前按 lyricsOpen 决定初始页会让播放页直接停在歌词页
     val pager = rememberPagerState(initialPage = 0) { 2 }
+    val scope = rememberCoroutineScope()
+
     // 单向：外部意图 → 滚动。用 settledPage 比较，避免动画过程中反复触发
     LaunchedEffect(lyricsOpen) {
         val target = if (lyricsOpen) 1 else 0
@@ -3902,7 +3908,6 @@ private fun PlayerPagerUi(
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }
             .distinctUntilChanged()
-            // 页与状态不一致时才翻转，避免重复 toggle 把页又推回去
             .collect { page -> if ((page == 1) != lyricsOpen) onLyrics() }
     }
     Box(Modifier.fillMaxSize()) {
