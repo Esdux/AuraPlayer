@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -113,20 +114,11 @@ fun CoverScreen(
         // 封面卡边长：min(80vw, 42vh)，再夹到实际剩余空间内，避免小窗溢出。
         val coverTarget = minOf(maxWidth * .80f, maxHeight * .42f)
         Column(Modifier.fillMaxSize()) {
-            // 1. 顶部一行：收起 / 歌单名 / 全屏
+            // 1. 顶部一行：只有居中的歌单名（收起/全屏按钮已按要求移除，收起由顶部横条承担）
             Row(
-                Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlyphButton(
-                    glyph = CoverGlyph.Collapse,
-                    label = "收起",
-                    buttonSize = 44.dp,
-                    glyphSize = 22.dp,
-                    tint = resolvedInk,
-                    background = Color.Transparent,
-                    onClick = onCollapse,
-                )
                 BasicText(
                     text = playlistName,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
@@ -140,15 +132,33 @@ fun CoverScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                GlyphButton(
-                    glyph = CoverGlyph.Expand,
-                    label = "全屏",
-                    buttonSize = 44.dp,
-                    glyphSize = 22.dp,
-                    tint = resolvedInk,
-                    background = Color.Transparent,
-                    onClick = onToggleFullscreen,
-                )
+            }
+
+            // 专辑名之下是收起横条（点它收起播放页）
+            Box(
+                Modifier.fillMaxWidth().height(26.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val handleAlpha = if (isDark) .36f else .24f
+                Box(
+                    Modifier
+                        .size(104.dp, 26.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onCollapse,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .width(80.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(resolvedInk.copy(alpha = handleAlpha)),
+                    )
+                }
             }
 
             // 2. 封面卡：正方、28dp 圆角、阴影
@@ -210,15 +220,7 @@ fun CoverScreen(
                         selected = liked,
                         onClick = onLike,
                     )
-                    GlyphButton(
-                        glyph = CoverGlyph.Comment,
-                        label = "评论",
-                        buttonSize = 44.dp,
-                        glyphSize = 21.dp,
-                        tint = resolvedInk,
-                        background = Color.Transparent,
-                        onClick = onComment,
-                    )
+                    // 评论按钮已按要求移除
                 }
             }
 
@@ -315,14 +317,14 @@ fun CoverScreen(
                     )
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    GlyphButton(
-                        glyph = CoverGlyph.AddToPlaylist,
-                        label = "加入列表",
+                    // 收藏移到原本「加入列表」的位置，无圆底背景
+                    IconCircleButton(
+                        icon = if (liked) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite,
+                        label = if (liked) "取消收藏" else "收藏",
                         buttonSize = 46.dp,
-                        glyphSize = 21.dp,
                         tint = resolvedInk,
-                        background = toolBackground(resolvedInk, isDark),
-                        onClick = onAddToPlaylist,
+                        selected = liked,
+                        onClick = onLike,
                     )
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -332,7 +334,7 @@ fun CoverScreen(
                         buttonSize = 46.dp,
                         glyphSize = 21.dp,
                         tint = resolvedInk.copy(alpha = if (downloadEnabled) .92f else .32f),
-                        background = toolBackground(resolvedInk, isDark),
+                        background = Color.Transparent,
                         enabled = downloadEnabled,
                         onClick = onDownload,
                     )
@@ -402,11 +404,11 @@ private fun IconCircleButton(
     selected: Boolean = false,
     isDark: Boolean = false,
 ) {
+    // 无圆底：只保留图标与命中区域
     Box(
         modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .background(toolBackground(tint, isDark))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = label

@@ -86,6 +86,8 @@ fun LyricScreen(
     anchorFraction: Float = .35f,
     /** 全局歌词偏移（毫秒），正值提前 */
     offsetMs: Long = 0L,
+    /** 歌词主题（沿用播放器设置） */
+    lyricTheme: btm.m.auraplayer.playback.LyricTheme = btm.m.auraplayer.playback.LyricTheme.BLUR,
 ) {
     Box(modifier.fillMaxSize().background(scrim)) {
     Column(Modifier.fillMaxSize()) {
@@ -142,6 +144,7 @@ fun LyricScreen(
                 AndroidView(
                     factory = { PlayerLyricView(it) },
                     update = {
+                        it.lyricTheme(lyricTheme)
                         it.inkColor(ink.toArgb())
                         it.submit(
                             lines = lines,

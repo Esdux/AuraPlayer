@@ -3938,34 +3938,11 @@ private fun PlayerPagerUi(
                 scrim = Color.Transparent,
                 anchorFraction = appearance.lyricAnchor,
                 offsetMs = appearance.lyricOffsetMs.toLong(),
+                lyricTheme = appearance.lyricTheme,
             )
         }
     }
 
-    // 顶部横条即收起入口：新 UI 不再提供收起/全屏按钮
-    val dark = LocalPlayerSurfaceStyle.current.isDark
-    Box(
-        Modifier
-            .align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .padding(top = 8.dp)
-            .size(104.dp, 28.dp)
-            .clip(RoundedCornerShape(50))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .width(80.dp)
-                .height(6.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = if (dark) .36f else .24f)),
-        )
-    }
     }
 }
 
