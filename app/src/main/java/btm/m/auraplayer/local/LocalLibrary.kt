@@ -2,6 +2,7 @@ package btm.m.auraplayer.local
 
 import android.content.ContentUris
 import android.content.Context
+import android.util.Log
 import android.net.Uri
 import android.provider.MediaStore
 import btm.m.auraplayer.data.Song
@@ -283,11 +284,29 @@ object LocalPlaybackSource {
         if (LocalLibrary.current().isEmpty()) {
             // 首次点击时预热可能还没跑完：同步读一次磁盘缓存（毫秒级），
             // 否则断网时索引为空 → 只能走网络 → 播放失败
-            runCatching { LocalLibrary.ensure(context) }
+            val loaded = runCatching { LocalLibrary.ensure(context) }.getOrNull()
+            Log.i("LocalPlayback", "ensure loaded=" + (loaded?.size ?: -1))
         }
-        if (LocalLibrary.current().isEmpty()) return null
+        val count = LocalLibrary.current().size
+        if (count == 0) {
+            Log.w("LocalPlayback", "miss: index empty name=" + song.title.take(30))
+            return null
+        }
         val byId = if (song.netease) LocalLibrary.uriForMusicId(song.id) else null
-        if (byId != null) return byId
-        return LocalLibrary.uriForFingerprint(song.title, song.artist, song.duration)
+        if (byId != null) {
+            Log.i("LocalPlayback", "hit byId id=" + song.id + " -> " + byId)
+            return byId
+        }
+        val byFp = LocalLibrary.uriForFingerprint(song.title, song.artist, song.duration)
+        if (byFp != null) {
+            Log.i("LocalPlayback", "hit byFingerprint name=" + song.title.take(30) + " -> " + byFp)
+        } else {
+            Log.w(
+                "LocalPlayback",
+                "miss fingerprint name=" + song.title.take(30) + " artist=" + song.artist.take(20) +
+                    " dur=" + song.duration + " index=" + count,
+            )
+        }
+        return byFp
     }
 }
