@@ -1145,8 +1145,10 @@ private fun rememberFullPlayerMetrics(
     val smallY = effectiveStatus + 28.dp
     // 歌词页顶栏整体右移 16dp：封面与文字一起动，避免两者间距被拉大
     val smallX = 12.dp + 16.dp
-    // 进度条与控制行整块下移 21px（约 7.3dp）
-    val normalSeekY = immGeom?.seekY ?: ((normalTitleY + (baseSeekY - baseTitleY) * 0.92f).coerceAtMost(seekCeiling) + 7.3.dp)
+    // 进度条与控制行整块下移 21px（约 7.3dp）；偏移放在外层，
+    // 两条路径（immGeom 与非 immGeom）都要生效，否则沉浸态下看起来没动
+    val normalSeekY = (immGeom?.seekY
+        ?: (normalTitleY + (baseSeekY - baseTitleY) * 0.92f).coerceAtMost(seekCeiling)) + 7.3.dp
     val seekY = controlSize(fullCard.top + 64.dp, normalSeekY)
     val titleY = if (squareCardFullscreen && !landscape) fullCard.top + 14.dp else normalTitleY
     val portraitControlsScale = if (squareCardFullscreen) {
@@ -2236,8 +2238,8 @@ private fun FullPlayerMetadataAndActionsLayer(
         val expandedTextY = when {
             coverThemeDockLayout != null -> dockMetaY
             landscapeGeom != null -> m.titleY
-            // 封面下方再下移 120px（约 42dp）：18 + 42 ≈ 60dp
-            else -> m.coverY + m.coverSize + 60.dp
+            // 封面下方累计下移 170px（120 + 50，约 60dp + 17.4dp ≈ 77dp）
+            else -> m.coverY + m.coverSize + 77.dp
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
