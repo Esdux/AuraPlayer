@@ -2,6 +2,7 @@ package btm.m.auraplayer
 
 import android.Manifest
 import android.app.Application
+import android.os.SystemClock
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -436,7 +437,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
             loadLyrics(current)
             if (current?.cloud == false) localAudioDetails = (localAudioBase ?: btm.m.auraplayer.playback.AudioDetails()).withFormat(audioFormat)
-            playing = player.isPlaying
+            // 抑制窗口：刚点过播放/暂停时先用乐观值，避免回调把图标短暂改回旧状态（看起来在「跳」）
+            if (SystemClock.uptimeMillis() >= playingHoldUntil) playing = player.isPlaying
             btm.m.auraplayer.lyrics.LyriconBridge.playing(playing)
             playbackRequested = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             buffering = player.playbackState == Player.STATE_BUFFERING
@@ -1054,12 +1056,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             btm.m.auraplayer.playback.PlaybackAudioCache.trimToLimit(app, clamped * 1024L * 1024L)
         }
     }
+    private var playingHoldUntil = 0L
+
     fun togglePlayback() {
         val player = controller ?: return
         // 乐观更新：MediaController 的 play/pause 回调要等一个来回，
         // 不先翻转的话按钮会先显示旧图标再跳回来（看起来像「卡一下」）
         val next = !player.playWhenReady
         playing = next
+        playingHoldUntil = SystemClock.uptimeMillis() + 600L
         if (next) player.play() else player.pause()
     }
     fun next() { controller?.seekToNextMediaItem() }

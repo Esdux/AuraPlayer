@@ -44,6 +44,22 @@ class LyricsRepository(
     }
     private val diskCacheDir by lazy { context.cacheDir.resolve("cloud-lyrics") }
     private data class Answer(val rank: Int, val lines: List<LyricLine>)
+
+    /** 主源名与 Hub 裁决分数：跨源借译文时用来判断「其他源是否更好」；未经过 Hub 时为 unknown/-1。 */
+    @Volatile
+    internal var primarySource: String = "unknown"
+        private set
+    @Volatile
+    internal var primaryScore: Int = -1
+        private set
+
+    /** 跨源译文合并开关；每次读设置，用户改了立刻生效，读不到时按默认（开启）处理。 */
+    internal fun autoMergeTranslationEnabled(): Boolean = runCatching {
+        btm.m.auraplayer.playback.NowPlayingSettings(context).state.value.lyricAutoMergeTranslation
+    }.getOrDefault(true)
+
+    internal fun primaryLyricSource(): String = primarySource
+    internal fun primaryLyricScore(): Int = primaryScore
     /**
      * 导出为可内嵌的 LRC 文本（下载时写进音频标签）。
      * 放在本类是因为 LyricLine 的时间/文本字段是包内可见，外部包读不到。
@@ -79,6 +95,8 @@ class LyricsRepository(
         if (manual != null) {
             val manualLines = ManualLyricMatch.linesOf(manual)
             if (manualLines.isNotEmpty()) {
+                primarySource = "manual"
+                primaryScore = -1
                 val resolved = ResolvedLyrics(primaryLines = manualLines)
                 cache[song.key] = resolved
                 if (song.cloud) withContext(Dispatchers.IO) { writeDiskLyrics(song.key, manualLines) }
@@ -89,16 +107,20 @@ class LyricsRepository(
         var own = withContext(Dispatchers.IO) {
             if (song.cloud) readDiskLyrics(song.key) else local(song)
         }
+        primarySource = if (song.cloud) "cache" else "local"
+        primaryScore = -1
         val fromCloudDiskCache = song.cloud && own.isNotEmpty()
         var llmVersion: List<LyricLine>? = null
         var networkVersion: List<LyricLine>? = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
 
+        var mergeTried = false
+        fun snapshot() = ResolvedLyrics(
+            primaryLines = own,
+            llmLines = llmVersion,
+            networkLines = networkVersion ?: own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } },
+        )
         suspend fun publish(persistCloud: Boolean = false) {
-            val resolved = ResolvedLyrics(
-                primaryLines = own,
-                llmLines = llmVersion,
-                networkLines = networkVersion ?: own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } },
-            )
+            val resolved = snapshot()
             if (own.isNotEmpty()) {
                 cache[song.key] = resolved
                 if (persistCloud && song.cloud) {
@@ -106,6 +128,19 @@ class LyricsRepository(
                 }
             }
             emit(resolved)
+            // 主歌词缺译文：从其他平台借一份译文按时间轴对齐补上（默认开启，失败静默）。
+            // 一次播放只借一次；结果写回 cache，后续每轮直接命中有译文的版本。
+            if (!mergeTried && CrossTranslation.needsTranslation(own)) {
+                mergeTried = true
+                val merged = CrossTranslation.merge(song, own, this@LyricsRepository)
+                if (merged !== own) {
+                    own = merged
+                    networkVersion = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
+                    val updated = snapshot()
+                    cache[song.key] = updated
+                    emit(updated)
+                }
+            }
         }
         if (own.isNotEmpty()) publish()
         if (fromCloudDiskCache) {
@@ -163,6 +198,8 @@ class LyricsRepository(
                     neteaseId = if (neteaseSong) song.id.toString() else null,
                     qqId = if (!neteaseSong && song.provider == "qq") song.id.toString() else null,
                 )?.let { pick ->
+                    primarySource = pick.result.source
+                    primaryScore = pick.score.total
                     LyricParse.parse(pick.result.text, pick.payload.translation, pick.payload.roma)
                 }.orEmpty()
             }

@@ -154,6 +154,8 @@ data class NowPlayingConfig(
     val lyricFormatPriority: List<String> = LyricFormat.DEFAULT_PRIORITY.map { it.name },
     /** 当前歌词缺逐字/翻译时，自动换用分数更高的源 */
     val lyricAutoUpgrade: Boolean = true,
+    /** 主歌词缺译文时，从其他平台借译文按时间轴对齐补上（不改正文/逐字） */
+    val lyricAutoMergeTranslation: Boolean = true,
     /** 自动清理歌词头尾的元数据行（作词/作曲/制作人…） */
     /** 下载保存位置（MediaStore 相对路径，如 Music/Aura Player） */
     val downloadFolder: String = "Music/Aura Player",
@@ -271,6 +273,7 @@ internal object NowPlayingCodec {
         put("lyricCopyMode", c.lyricCopyMode.name)
         put("lyricFormatPriority", JSONArray(LyricFormat.priorityNames(c.lyricFormatPriority)))
         put("lyricAutoUpgrade", c.lyricAutoUpgrade)
+        put("lyricAutoMergeTranslation", c.lyricAutoMergeTranslation)
         put("downloadFolder", c.downloadFolder)
         put("downloadTreeUri", c.downloadTreeUri)
         put("lyricMetadataFilter", c.lyricMetadataFilter)
@@ -367,6 +370,10 @@ internal object NowPlayingCodec {
                 },
             ),
             lyricAutoUpgrade = j.optBoolean("lyricAutoUpgrade", defaults.lyricAutoUpgrade),
+            lyricAutoMergeTranslation = j.optBoolean(
+                "lyricAutoMergeTranslation",
+                defaults.lyricAutoMergeTranslation,
+            ),
             downloadFolder = j.optString("downloadFolder", defaults.downloadFolder).takeIf { it.isNotBlank() }
                 ?: defaults.downloadFolder,
             downloadTreeUri = j.optString("downloadTreeUri", defaults.downloadTreeUri),

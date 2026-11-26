@@ -25,7 +25,8 @@ data class EffectsState(
     val imported: List<DspPreset> = emptyList(),
     val counts: Map<String, Int> = emptyMap(),
     val recent: Map<String, Long> = emptyMap(),
-    val fade: Boolean = false,
+    // 淡入淡出默认开启：暂停/播放有 600ms 音量过渡，避免硬截断
+    val fade: Boolean = true,
     val fadeMs: Int = 600,
     val alwaysPlay: Boolean = false,
     val antiClipping: Boolean = true,
