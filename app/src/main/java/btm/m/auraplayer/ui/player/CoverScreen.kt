@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,7 +114,8 @@ fun CoverScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         // 封面卡边长：min(80vw, 42vh)，再夹到实际剩余空间内，避免小窗溢出。
         val coverTarget = minOf(maxWidth * .80f, maxHeight * .42f)
-        Column(Modifier.fillMaxSize()) {
+        // 与歌词页对齐：整体让出状态栏，横条位置一致
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // 1. 顶部一行：只有居中的歌单名（收起/全屏按钮已按要求移除，收起由顶部横条承担）
             Row(
                 Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 4.dp),
@@ -212,14 +214,7 @@ fun CoverScreen(
                 }
                 Spacer(Modifier.width(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconCircleButton(
-                        icon = if (liked) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite,
-                        label = if (liked) "取消收藏" else "收藏",
-                        buttonSize = 44.dp,
-                        tint = resolvedInk,
-                        selected = liked,
-                        onClick = onLike,
-                    )
+                    // 歌名右侧的收藏已移除（收藏保留在底部工具条）
                     // 评论按钮已按要求移除
                 }
             }
@@ -367,17 +362,11 @@ private fun CircleControl(
     emphasis: Boolean = false,
     selected: Boolean = false,
 ) {
-    val background = when {
-        emphasis -> ink.copy(alpha = if (isDark) .16f else .10f)
-        selected -> ink.copy(alpha = if (isDark) .14f else .09f)
-        isDark -> Color.White.copy(alpha = .06f)
-        else -> ink.copy(alpha = .05f)
-    }
+    // 控制行按钮不画圆底：只保留图标与命中区域
     Box(
         modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .background(background)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier),
         contentAlignment = Alignment.Center,
     ) {

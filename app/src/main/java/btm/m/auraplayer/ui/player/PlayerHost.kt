@@ -3914,7 +3914,10 @@ private fun PlayerPagerUi(
                 onOpenQueue = onQueue,
                 onOpenLyricPage = { scope.launch { pager.animateScrollToPage(1) } },
                 onAddToPlaylist = { /* TODO 加入歌单动作未接入 */ },
-                onDownload = { /* TODO 下载动作未接入 */ },
+                // 接入真实下载：走 AuraViewModel.download（内部用 DownloadManager + 后台转码打标）
+                onDownload = {
+                    model.download(song, btm.m.auraplayer.playback.StreamQuality.LOSSLESS) { }
+                },
                 onMore = onMore,
                 modifier = Modifier.fillMaxSize(),
                 isQq = song.isQq,
@@ -3939,6 +3942,7 @@ private fun PlayerPagerUi(
                 anchorFraction = appearance.lyricAnchor,
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
+                onSeek = { model.seekTo(it) },
             )
         }
     }

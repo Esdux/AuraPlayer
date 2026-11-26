@@ -74,6 +74,8 @@ fun LyricScreen(
     artwork: String = "",
     /** 右上角更多按钮（简洁圆形图标） */
     onMore: () -> Unit = {},
+    /** 点击歌词行跳转播放进度 */
+    onSeek: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
     ink: Color = Color.White,
     scrim: Color = Color.Black,
@@ -155,6 +157,7 @@ fun LyricScreen(
                         )
                         it.anchorFraction(anchorFraction)
                         it.lyricOffset(offsetMs)
+                        it.onSeek = onSeek
                         it.position(position, isPlaying)
                     },
                     modifier = Modifier.fillMaxSize(),
