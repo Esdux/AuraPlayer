@@ -19,6 +19,10 @@ data class Song(
     val modified: Long = 0,
     val composer: String = "",
     val albumArtist: String = "",
+    /** 流派，MediaStore/云端元数据可得；下载打标与展示用 */
+    val genre: String = "",
+    /** 碟号，缺失为 0 */
+    val discNumber: Int = 0,
     val artists: List<SongArtist> = emptyList(),
     val playCount: Int = 0,
     val provider: String = "",

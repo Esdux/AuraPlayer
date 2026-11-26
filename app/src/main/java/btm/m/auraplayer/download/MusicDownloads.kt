@@ -95,6 +95,7 @@ object MusicDownloads {
         JSONObject().put("id", song.id).put("title", song.title).put("artist", song.artist)
             .put("album", song.album).put("albumId", song.albumId).put("artistId", song.artistId).put("duration", song.duration)
             .put("artwork", song.artwork).put("track", song.track).put("year", song.year).put("albumArtist", song.albumArtist)
+            .put("genre", song.genre).put("disc", song.discNumber)
             .put("artists", btm.m.auraplayer.data.encodeSongArtists(song.artists))
             .put("quality", source.quality.level).put("codec", source.codec).put("name", name)
             .put("cachedSource", cachedSource ?: "").put("started", System.currentTimeMillis())
@@ -139,11 +140,26 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             val cover = audio.cover.takeIf { it.isNotEmpty() } ?: loadCover(info.optString("artwork"))
             // 内嵌标签字段集对齐 SPlayer 的 embedMeta/embedCover，额外写音质标记；
             // 写失败只回退到旧字段集，不推翻已解码音频（对齐 SPlayer 的 tagWarning 语义）。
+            // 下载本就要联网：顺带抓在线歌词内嵌（对标 SPlayer 的 embedLyric）
+            val embeddedLyrics = runCatching {
+                val lyricSong = Song(
+                    id = info.optLong("id"),
+                    title = info.optString("title"),
+                    artist = info.optString("artist"),
+                    album = info.optString("album"),
+                    duration = info.optLong("duration"),
+                    uri = "",
+                    cloud = true,
+                )
+                // LyricLine 的字段是包内可见，拼装逻辑放在 LyricsRepository 里
+                btm.m.auraplayer.lyrics.LyricsRepository(context).embeddedLrc(lyricSong)
+            }.getOrDefault("")
             val tagSpec = SongTagSpec.from(
                 info = info,
                 decoded = audio,
                 cover = cover,
                 qualityLabel = SongTagSpec.qualityLabelOf(info.optString("quality"), audio.codec),
+                lyrics = embeddedLyrics,
             )
             if (!EmbeddedTagWriter.write(audio.file, tagged, audio.codec, tagSpec)) {
                 AudioFileTools.writeTags(audio, tagged, cover)

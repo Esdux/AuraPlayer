@@ -9,6 +9,7 @@ import btm.m.auraplayer.playback.LyricTranslationSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -43,6 +44,19 @@ class LyricsRepository(
     }
     private val diskCacheDir by lazy { context.cacheDir.resolve("cloud-lyrics") }
     private data class Answer(val rank: Int, val lines: List<LyricLine>)
+    /**
+     * 导出为可内嵌的 LRC 文本（下载时写进音频标签）。
+     * 放在本类是因为 LyricLine 的时间/文本字段是包内可见，外部包读不到。
+     */
+    suspend fun embeddedLrc(song: Song): String = runCatching {
+        resolveLyrics(song).firstOrNull()?.primaryLines.orEmpty().joinToString(System.lineSeparator()) { line ->
+            val ms = line.start.toLong()
+            val stamp = String.format("[%02d:%02d.%02d]", ms / 60000, ms / 1000 % 60, ms % 1000 / 10)
+            val translated = line.translation
+            stamp + if (translated.isNullOrBlank()) line.text else line.text + " / " + translated
+        }
+    }.getOrDefault("")
+
     fun invalidate(songKey: String) {
         cache.remove(songKey)
         runCatching { diskCacheFile(songKey).delete() }
