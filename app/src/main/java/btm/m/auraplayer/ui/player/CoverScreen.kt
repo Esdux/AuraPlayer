@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import com.kyant.backdrop.Backdrop
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -69,7 +70,7 @@ import btm.m.auraplayer.playback.StreamQuality
  * 仅从 [LocalPlayerSurfaceStyle] 取默认前景色，调用方可直接用 [ink] 覆盖。
  */
 @Composable
-fun CoverScreen(
+internal fun CoverScreen(
     playlistName: String,
     title: String,
     artist: String,
@@ -93,6 +94,15 @@ fun CoverScreen(
     onDownload: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 播放器上下文：用于复用 PlayerProgressSection 等原有控件 */
+    model: btm.m.auraplayer.AuraViewModel? = null,
+    song: btm.m.auraplayer.data.Song? = null,
+    appearance: btm.m.auraplayer.playback.NowPlayingConfig? = null,
+    coverPalette: com.materialkolor.palettes.CorePalette? = null,
+    expressive: PlayerExpressiveColors? = null,
+    oneUi: PlayerOneUiColors? = null,
+    backdrop: Backdrop? = null,
+    active: Boolean = true,
     quality: StreamQuality? = null,
     isQq: Boolean = false,
     playbackMode: Int = 0,
@@ -219,8 +229,26 @@ fun CoverScreen(
                 }
             }
 
-            // 4. 进度条与左右时间
-            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
+            // 4. 进度条：复用播放器原本的 PlayerProgressSection（含发光/拖拽/无障碍）
+            if (model != null && song != null && appearance != null && coverPalette != null && backdrop != null) {
+                PlayerProgressSection(
+                    model = model,
+                    song = song,
+                    appearance = appearance,
+                    coverPalette = coverPalette,
+                    expressive = expressive,
+                    oneUi = oneUi,
+                    backdrop = backdrop,
+                    active = active,
+                    queueOpen = queueOpen,
+                    controlsVisibility = 1f,
+                    sliderHeight = 26.dp,
+                    footerHeight = 20.dp,
+                    horizontalInset = 20.dp,
+                    onQualityMenuExpanded = {},
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
                 CoverProgressBar(
                     fraction = shownFraction,
                     enabled = durationMs > 0L,
@@ -335,12 +363,13 @@ fun CoverScreen(
                     )
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    IconCircleButton(
-                        icon = R.drawable.ic_player_more,
+                    GlyphButton(
+                        glyph = CoverGlyph.More,
                         label = "更多",
                         buttonSize = 46.dp,
+                        glyphSize = 21.dp,
                         tint = resolvedInk,
-                        isDark = isDark,
+                        background = Color.Transparent,
                         onClick = onMore,
                     )
                 }
@@ -502,6 +531,13 @@ private fun GlyphIcon(glyph: CoverGlyph, color: Color, glyphSize: Dp) {
                 line(.79f, .34f, .79f, .62f)
                 line(.65f, .48f, .93f, .48f)
             }
+            CoverGlyph.More -> {
+                // 三个圆点，简洁的更多入口（与歌词页一致）
+                val dot = w * .085f
+                drawCircle(color, dot, Offset(w * .22f, h * .5f))
+                drawCircle(color, dot, Offset(w * .5f, h * .5f))
+                drawCircle(color, dot, Offset(w * .78f, h * .5f))
+            }
             CoverGlyph.Download -> {
                 line(.50f, .16f, .50f, .56f)
                 val arrow = Path().apply {
@@ -626,7 +662,7 @@ private fun coverTimeText(ms: Long): String {
     return if (seconds < 10) "$minutes:0$seconds" else "$minutes:$seconds"
 }
 
-private enum class CoverGlyph { Collapse, Expand, Comment, AddToPlaylist, Download }
+private enum class CoverGlyph { Collapse, Expand, Comment, AddToPlaylist, Download, More }
 
 @Composable
 private fun CoverScreenPreview() {

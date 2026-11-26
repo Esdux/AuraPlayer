@@ -830,7 +830,13 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                     model = model,
                     song = song,
                     appearance = appearance,
+                    coverPalette = coverPalette,
+                    expressive = expressive,
+                    oneUi = oneUi,
+                    backdrop = backdrop,
+                    active = active,
                     lyricsOpen = lyricsOpen,
+                    queueOpen = queueOpen,
                     onClose = onClose,
                     onLyrics = onLyrics,
                     onQueue = onQueue,
@@ -3867,7 +3873,13 @@ private fun PlayerPagerUi(
     model: AuraViewModel,
     song: btm.m.auraplayer.data.Song,
     appearance: NowPlayingConfig,
+    coverPalette: com.materialkolor.palettes.CorePalette,
+    expressive: PlayerExpressiveColors?,
+    oneUi: PlayerOneUiColors?,
+    backdrop: Backdrop,
+    active: Boolean,
     lyricsOpen: Boolean,
+    queueOpen: Boolean,
     onClose: () -> Unit,
     onLyrics: () -> Unit,
     onQueue: () -> Unit,
@@ -3925,6 +3937,14 @@ private fun PlayerPagerUi(
                 isQq = song.isQq,
                 playbackMode = model.playbackMode,
                 lyricsActive = pager.currentPage == 1,
+                model = model,
+                song = song,
+                appearance = appearance,
+                coverPalette = coverPalette,
+                expressive = expressive,
+                oneUi = oneUi,
+                backdrop = backdrop,
+                active = active,
             )
         } else {
             LyricScreen(
@@ -3949,6 +3969,12 @@ private fun PlayerPagerUi(
         }
     }
 
+    // 队列面板：新分支下旧 chrome 层不渲染，这里复用原来的 PlayerQueue
+    if (queueOpen) {
+        Box(Modifier.fillMaxSize()) {
+            PlayerQueue(model = model, backdrop = backdrop)
+        }
+    }
     }
 }
 
