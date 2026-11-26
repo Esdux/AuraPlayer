@@ -2278,7 +2278,9 @@ private fun FullPlayerMetadataAndActionsLayer(
             .wrapContentHeight(Alignment.Top, unbounded = true)
             .graphicsLayer {
                 translationX = m.miniShift
-                this.alpha = m.miniAlpha * m.shareChromeAlpha * landscapeMetaChrome * tiledChromeAlpha
+                // 打开队列时隐去标题/歌手（queueBlend 0→1 跟随队列动画）
+                this.alpha = m.miniAlpha * m.shareChromeAlpha * landscapeMetaChrome * tiledChromeAlpha *
+                    (1f - queueBlend.coerceIn(0f, 1f))
             }
             .blur(m.shareChromeBlur + if (landscapeGeom != null || m.usesStageDock) ((1f - landscapeMetaChrome) * (if (m.coverflowActive) 6f else 14f)).dp else 0.dp),
     ) {

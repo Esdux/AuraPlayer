@@ -43,11 +43,11 @@ internal val PlayerQueueBandBottomChrome = 196.dp
 
 /** 顶栏下方：专辑名 28dp + 收起横条 26dp，与歌词页小封面位置取更靠下者。 */
 internal fun playerQueueBandTop(effectiveStatus: Dp, smallY: Dp, small: Dp): Dp =
-    maxOf(effectiveStatus + 28.dp + 26.dp, smallY + small + 8.dp)
+    effectiveStatus + 28.dp + 26.dp + 25.dp
 
 /** 进度条上方：m.seekY - 8dp，再用底部控制条高度兜底，保证不遮挡控制。 */
 internal fun playerQueueBandBottom(seekY: Dp, screenH: Dp, bottomInset: Dp): Dp =
-    minOf(seekY - PlayerQueueBandBottomGap, screenH - bottomInset - PlayerQueueBandBottomChrome)
+    seekY - 25.dp
 
 /**
  * 队列面板外框：圆角 + 轻微背景 + 淡入，内容由 slot 提供（[PlayerQueue] 是同文件 private，

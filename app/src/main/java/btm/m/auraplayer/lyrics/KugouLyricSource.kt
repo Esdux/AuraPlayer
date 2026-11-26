@@ -73,6 +73,10 @@ object KugouLyricSource {
                 val found = get(searchUrl(terms, "", durationMs)) ?: return@runCatching emptyList()
                 val candidates = org.json.JSONObject(found).optJSONArray("candidates")
                     ?: return@runCatching emptyList()
+                android.util.Log.i(
+                    "LyricSource",
+                    "kugou list terms=" + terms + " hits=" + candidates.length(),
+                )
                 val rows = ArrayList<LyricSourceHub.HubCandidate>(candidates.length())
                 for (i in 0 until candidates.length()) {
                     val item = candidates.optJSONObject(i) ?: continue

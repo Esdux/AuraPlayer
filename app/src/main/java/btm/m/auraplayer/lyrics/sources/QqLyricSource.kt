@@ -42,7 +42,12 @@ object QqLyricSource {
     suspend fun list(terms: String): List<LyricSourceHub.HubCandidate> = withContext(Dispatchers.IO) {
         runCatching {
             val answered = booleanArrayOf(false)
-            QqLyrics.search(terms, answered).orEmpty().map { candidate ->
+            val found = QqLyrics.search(terms, answered).orEmpty()
+            android.util.Log.i(
+                "LyricSource",
+                "qq search terms=" + terms + " answered=" + answered[0] + " hits=" + found.size,
+            )
+            found.map { candidate ->
                 LyricSourceHub.HubCandidate(
                     source = SOURCE,
                     id = candidate.id,
