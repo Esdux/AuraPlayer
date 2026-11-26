@@ -873,8 +873,9 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
         }
 
         // 新两页 UI 由 CoverScreen 自带标题/歌手/收藏/更多，旧信息层不再渲染，避免重复
-        // 折叠态的迷你播放条需要这层的标题/歌手，展开态才交给新 UI
-        if (!appearance.pagerUi || m.e < .5f) FullPlayerMetadataAndActionsLayer(
+        // 标题/歌手同样交给旧层：它自带 mini → 播放页 的位移插值，
+        // 新 UI 只放透明占位，避免展开到一半硬切造成瞬移
+        FullPlayerMetadataAndActionsLayer(
             m = m,
             model = model,
             song = song,
@@ -2418,7 +2419,8 @@ private fun FullPlayerMetadataAndActionsLayer(
                     .blur(cubeBlur, BlurredEdgeTreatment.Unbounded),
             )
         }
-        val moreVis = if (landscapeGeom != null) (1f - m.p * (1f - m.controlsVisibility)) else 1f
+        // 新两页 UI 的「更多」在封面页底部第 4 键，旧层这个圆钮不再显示
+        val moreVis = if (appearance.pagerUi) 0f else if (landscapeGeom != null) (1f - m.p * (1f - m.controlsVisibility)) else 1f
         if (moreVis > 0.001f) {
             PlayerMoreActionButton(
                 expressive = expressive,

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -187,8 +188,9 @@ internal fun CoverScreen(
 
             // 3. 标题 / 歌手 / 音质胶囊，右侧收藏与评论
             Row(
-                // 旧层封面由 mini 展开到更大尺寸，底部会比占位略低，这里补足间距
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 72.dp),
+                // 标题/歌手由旧层绘制并带展开动画；这里透明占位保持后续控件的位置
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 72.dp)
+                    .graphicsLayer { alpha = 0f },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
