@@ -431,7 +431,11 @@ class PlayerLyricView(context: Context) : View(context) {
             var y = 0f
             base = FloatArray(rows.size) { i -> y.also { y += heights[i] + rowGapPx } }
             scroll = FloatArray(rows.size); aim = scroll.clone(); next = scroll.clone(); velocity = scroll.clone()
-            emphasis = scroll.clone(); lit = scroll.clone(); blurs = scroll.clone(); scales = FloatArray(rows.size) { .97f }
+            emphasis = scroll.clone(); lit = scroll.clone()
+            // blurs 不能用 scroll 克隆（scroll 全 0 = 完全清晰）：切行/重推歌词时
+            // 整屏会先变清晰再插值回去，看起来像「全局模糊瞬闪」。初值取 1，从有模糊插到目标。
+            blurs = FloatArray(rows.size) { 1f }
+            scales = FloatArray(rows.size) { .97f }
             aimAt = LongArray(rows.size); singing.reset(); transition.reset(base); focus = -1; lastFrame = 0; primeAppearance = true
             manual = 0f; manualUntil = 0; browseAlpha = 0f; browseSelected = -1; invalidate()
         }

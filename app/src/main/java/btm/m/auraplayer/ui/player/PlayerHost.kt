@@ -1142,7 +1142,8 @@ private fun rememberFullPlayerMetrics(
         44.dp
     }
     val smallY = effectiveStatus + 28.dp
-    val smallX = 12.dp
+    // 歌词页顶栏整体右移 16dp：封面与文字一起动，避免两者间距被拉大
+    val smallX = 12.dp + 16.dp
     val normalSeekY = immGeom?.seekY ?: (normalTitleY + (baseSeekY - baseTitleY) * 0.92f).coerceAtMost(seekCeiling)
     val seekY = controlSize(fullCard.top + 64.dp, normalSeekY)
     val titleY = if (squareCardFullscreen && !landscape) fullCard.top + 14.dp else normalTitleY
@@ -2211,6 +2212,7 @@ private fun FullPlayerMetadataAndActionsLayer(
         val compactMetaX = landscapeGeom.lyricsCompactCoverX + landscapeGeom.lyricsCompactCoverSize + 12.dp
         lerp(normalMetaX, compactMetaX, m.p)
     } else {
+        // smallX 已含半个封面宽的右移，这里不再叠加
         val compactTextX = m.smallX + m.small + 12.dp * PlayerPaddingScale
         val expandedTextX = when {
             coverThemeDockLayout != null -> dockMetaX
@@ -2224,7 +2226,8 @@ private fun FullPlayerMetadataAndActionsLayer(
         val compactMetaY = landscapeGeom.lyricsCompactCoverY + (landscapeGeom.lyricsCompactCoverSize - measuredTextHeight * .86f) / 2
         lerp(normalMetaY, compactMetaY, m.p)
     } else {
-        val compactTextY = m.smallY + (m.small - measuredTextHeight * .78f) / 2
+        // 歌名块严格垂直居中于封面（去掉 0.78 系数带来的偏上）
+        val compactTextY = m.smallY + (m.small - measuredTextHeight) / 2
         val expandedTextY = if (coverThemeDockLayout != null) dockMetaY else m.titleY
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }

@@ -196,7 +196,7 @@ private fun LyricTopRow(
         Modifier
             .fillMaxWidth()
             .height(56.dp)
-            .padding(start = 12.dp, end = 4.dp),
+            .padding(start = 12.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 封面由播放器旧层绘制（会插值到此处）；这里只留同尺寸占位
@@ -229,7 +229,7 @@ private fun LyricTopRow(
                 )
             }
         }
-        // 用现成的 ic_player_more，不再自绘三个点
+        // 同尺寸 44dp、同处 Row 居中，天然与左侧小封面中心对齐
         Box(
             Modifier
                 .size(44.dp)

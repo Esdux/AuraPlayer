@@ -116,6 +116,15 @@ class LyricsRepository(
         supervisorScope {
             val answers = Channel<Answer>(Channel.UNLIMITED)
             val jobs = mutableListOf<Job>()
+            // 四平台统一入口（LyricSourceHub）：自带每源日志与打分，rank 1 先跑；
+            // 下面的原有链路整体后移一位，只在 Hub 没结果时兜底。
+            fun requestSuspend(rank: Int, block: suspend () -> List<LyricLine>) {
+                jobs += launch(Dispatchers.IO) {
+                    val rows = try { block() } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { emptyList() }
+                    answers.trySend(Answer(rank, rows))
+                }
+            }
             fun request(rank: Int, block: () -> List<LyricLine>) {
                 jobs += launch(Dispatchers.IO) {
                     val rows = try { runInterruptible { block() } } catch (e: CancellationException) { throw e }
@@ -127,8 +136,20 @@ class LyricsRepository(
             val pkg = if (neteaseSong) "com.netease.cloudmusic" else "btm.m.auraplayer"
             val query = NcmLyrics.build(song.title, song.artist, song.album, song.duration)
             val order = OnlineLyrics.order(pkg)
+            requestSuspend(1) {
+                LyricSourceHub.race(
+                    title = song.title,
+                    artist = song.artist,
+                    album = song.album,
+                    durationMs = song.duration,
+                    neteaseId = if (neteaseSong) song.id.toString() else null,
+                    qqId = if (!neteaseSong && song.provider == "qq") song.id.toString() else null,
+                )?.let { pick ->
+                    LyricParse.parse(pick.result.text, pick.payload.translation, pick.payload.roma)
+                }.orEmpty()
+            }
             if (neteaseSong) {
-                request(1) { NcmLyrics.lyricsOf(song.id.toString(), android.os.SystemClock.uptimeMillis())?.let {
+                request(2) { NcmLyrics.lyricsOf(song.id.toString(), android.os.SystemClock.uptimeMillis())?.let {
                     LyricParse.parse(it.body, it.translation, it.roma)
                 }.orEmpty() }
                 listOf(
@@ -136,9 +157,9 @@ class LyricsRepository(
                     "https://cdn.jsdelivr.net/gh/amll-dev/amll-ttml-db@main/ncm-lyrics/${song.id}.ttml",
                 ).forEach { url -> request(0) { Http.get(url, "AuraTtml").body?.let(LyricParse::parse).orEmpty() } }
                 request(0) { TtmlHub.lookup(context, "ncm-lyrics", song.id.toString())?.let(LyricParse::parse).orEmpty() }
-                request(2) { OnlineLyrics.ask(OnlineLyrics.Src.QQ, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty() }
+                request(3) { OnlineLyrics.ask(OnlineLyrics.Src.QQ, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty() }
             } else {
-                order.take(2).forEachIndexed { index, source -> request(index + 1) {
+                order.take(2).forEachIndexed { index, source -> request(index + 2) {
                     OnlineLyrics.ask(source, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty()
                 } }
             }

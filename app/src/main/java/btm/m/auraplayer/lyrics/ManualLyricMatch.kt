@@ -71,7 +71,7 @@ object ManualLyricMatch {
     fun search(song: Song, query: String): Flow<List<ManualLyricCandidate>> = channelFlow {
         val terms = searchTerms(song, query)
         val wanted = LyricMatch.Wanted(NcmLyrics.build(song.title, song.artist, song.album, song.duration))
-        val candidates = candidates(terms, wanted)
+        val candidates = candidates(song, terms, wanted)
         this@channelFlow.send(candidates)
         if (candidates.isEmpty()) return@channelFlow
         val filled = candidates.toMutableList()
@@ -131,7 +131,7 @@ object ManualLyricMatch {
         return listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ")
     }
 
-    private fun candidates(terms: String, wanted: LyricMatch.Wanted): List<ManualLyricCandidate> {
+    private suspend fun candidates(song: Song, terms: String, wanted: LyricMatch.Wanted): List<ManualLyricCandidate> {
         if (terms.isBlank()) return emptyList()
         val answered = booleanArrayOf(false)
         val rows = buildList {
@@ -139,8 +139,19 @@ object ManualLyricMatch {
                 ?.forEach { add(ManualLyricSource.QQ to it) }
             runCatching { KuwoLyrics.search(terms, answered) }.getOrNull()
                 ?.forEach { add(ManualLyricSource.KUWO to it) }
+            // 四平台统一入口：网易云与酷狗本就没有候选列表，这里一并补上；
+            // 与上面重复的 (来源, id) 在下面去重。
+            runCatching { LyricSourceHub.candidates(song.title, song.artist, song.album, song.duration) }
+                .getOrNull().orEmpty()
+                .forEach { hub ->
+                    val candidate = LyricMatch.Candidate(
+                        hub.id, hub.title, hub.artist, hub.album, hub.durationMs, null,
+                    )
+                    add(ManualLyricSource.of(hub.source) to candidate)
+                }
         }
         return rows
+            .distinctBy { it.first.key + ":" + it.second.id }
             .map { row ->
                 val candidate = row.second
                 ManualLyricCandidate(
@@ -175,7 +186,7 @@ object ManualLyricMatch {
             if (candidate.source == ManualLyricSource.QQ) candidate.id else null,
         )
 
-    private fun resolve(candidate: ManualLyricCandidate): Pair<List<LyricLine>, Boolean>? {
+    private suspend fun resolve(candidate: ManualLyricCandidate): Pair<List<LyricLine>, Boolean>? {
         val hit = hit(candidate) ?: return null
         val parsed = LyricParse.splitInlineTranslations(
             LyricParse.parse(hit.body, hit.translation, hit.roma)
@@ -184,7 +195,23 @@ object ManualLyricMatch {
         return parsed to hit.words
     }
 
-    private fun hit(candidate: ManualLyricCandidate): Hit? = runCatching {
+    private suspend fun hit(candidate: ManualLyricCandidate): Hit? = runCatching {
+        // 先走四平台统一入口（带 source/format/wordByWord 日志）；它没结果才回落原有链路。
+        LyricSourceHub.fetchCandidate(
+            source = candidate.source.key,
+            id = candidate.id,
+            title = candidate.title,
+            artist = candidate.artist,
+            album = candidate.album,
+            durationMs = candidate.durationMs,
+        )?.let { payload ->
+            return@runCatching Hit(
+                payload.result.text,
+                payload.translation,
+                payload.roma,
+                payload.result.hasWordByWord,
+            )
+        }
         if (candidate.source == ManualLyricSource.NETEASE && candidate.id.toLongOrNull() != null) {
             // 网易云给了 id 就按 id 精确取，不再走名字搜索。
             NcmLyrics.lyricsOf(candidate.id, android.os.SystemClock.uptimeMillis())?.let {
