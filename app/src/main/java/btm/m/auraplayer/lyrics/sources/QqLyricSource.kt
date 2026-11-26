@@ -123,6 +123,12 @@ object QqLyricSource {
                 if (payload == null) payload = one
                 if (SystemClock.uptimeMillis() - started > DIRECT_BUDGET_MS) break
             }
+            // 音乐搜索 0 命中时不能就此放弃：歌词接口本身能按名字回 vecSongID 候选，
+            // probe(0, …) 会先换出候选 ID 再取 QRC（实测 songID=0 可拿到候选列表）
+            if (payload == null && ids.isEmpty()) {
+                payload = probe(0L, title, artist, album, durationMs, hits, "vec", started)
+                if (payload?.result?.hasWordByWord == true) return payload
+            }
         }
         if (payload != null) return payload
 
@@ -191,6 +197,17 @@ object QqLyricSource {
         via: String,
         started: Long,
     ): LyricSourcePayload? {
+        // songID=0 时服务端不会给歌词，但会返回 vecSongID 候选列表：
+        // 先用名字换出第一个候选 ID，再用它取 QRC（这是 QQ 官方的按名取词路径）
+        if (id <= 0L) {
+            val candidate = firstVecSongId(title, artist, album, durationMs)
+            if (candidate > 0L) {
+                Log.i(TAG, "qq-qrc via=" + via + " vecFirst=" + candidate + " name=" + title.take(40))
+                return probe(candidate, title, artist, album, durationMs, hits, via + "-vec", started)
+            }
+            Log.w(TAG, "qq-qrc via=" + via + " miss=no-vec " + "name=" + title.take(40))
+            return null
+        }
         val label = "qq-qrc via=" + via + " songID=" + id + " name=" + title.take(40)
         val hold = runCatching { requestQrc(id, title, artist, album, durationMs) }.getOrElse { error ->
             Log.w(TAG, label + " miss=request " + error)
@@ -225,6 +242,49 @@ object QqLyricSource {
                 " wordByWord=" + result.hasWordByWord + " lines=" + result.lineCount + " ms=" + elapsed,
         )
         return payload
+    }
+
+    /** songID=0 探一次，取 vecSongID 的第一个候选（按名字扩展出的 QQ song id） */
+    private fun firstVecSongId(title: String, artist: String, album: String, durationMs: Long): Long {
+        val param = JSONObject().put("songID", 0)
+        param.put("songName", b64(title))
+        if (artist.isNotBlank()) param.put("singerName", b64(artist))
+        if (album.isNotBlank()) param.put("albumName", b64(album))
+        param.put("crypt", 1).put("qrc", 1).put("trans", 1).put("roma", 1)
+        param.put("cv", 2111).put("ct", 19).put("type", 0)
+        param.put("qrc_t", 0).put("trans_t", 0).put("roma_t", 0).put("lrc_t", 0)
+        param.put("interval", (durationMs / 1000L).coerceAtLeast(0L))
+        val comm = JSONObject()
+            .put("ct", 11).put("cv", 14090008).put("v", 14090008)
+            .put("chid", "10003505").put("os_ver", "15").put("phonetype", "24122RKC7C")
+            .put("tmeAppID", "qqmusic").put("nettype", "NETWORK_WIFI")
+            .put("udid", "0").put("OpenUDID", "0").put("QIMEI36", "0").put("uin", "0")
+        val bodyJson = JSONObject()
+            .put("comm", comm)
+            .put(
+                "request",
+                JSONObject().put("module", MODULE).put("method", METHOD).put("param", param),
+            )
+        val reply = runCatching {
+            Http.request(
+                MUSICU,
+                HTTP_TAG,
+                bodyJson.toString(),
+                "User-Agent", "QQMusic 14090008(android 15)",
+                "Referer", "https://y.qq.com",
+                "Content-Type", "application/json",
+                "Accept-Encoding", "gzip",
+            )
+        }.getOrNull() ?: return 0L
+        val text = reply.text() ?: return 0L
+        return runCatching {
+            val json = JSONObject(text)
+            val data = json.optJSONObject("request")?.optJSONObject("data")
+                ?: json.optJSONObject("req_0")?.optJSONObject("data")
+            // 服务端把名字匹配到的 id 回在 data.songID；vecSongID 是另一种候选列表
+            val matched = data?.optLong("songID", 0L) ?: 0L
+            if (matched > 0L) matched else (data?.optJSONArray("vecSongID")?.optLong(0, 0L) ?: 0L)
+        }.getOrDefault(0L)
     }
 
     /** 一次 GetPlayLyricInfo 拿到的三份明文；cipherChars 是 lyric 字段的 hex 长度。 */
@@ -266,19 +326,26 @@ object QqLyricSource {
         if (artist.isNotBlank()) param.put("singerName", b64(artist))
         if (album.isNotBlank()) param.put("albumName", b64(album))
 
+        // comm 与 SPlayer 的 config.ts 完全一致（伪装 Android 客户端）
         val comm = JSONObject()
             .put("ct", 11)
-            .put("cv", 1003006)
-            .put("tmeAppID", "qqmusiclight")
-            .put("format", "json")
-            .put("inCharset", "utf-8")
-            .put("outCharset", "utf-8")
+            .put("cv", 14090008)
+            .put("v", 14090008)
+            .put("chid", "10003505")
             .put("os_ver", "15")
+            .put("phonetype", "24122RKC7C")
+            .put("tmeAppID", "qqmusic")
+            .put("nettype", "NETWORK_WIFI")
+            .put("udid", "0")
+            .put("OpenUDID", "0")
+            .put("QIMEI36", "0")
+            .put("uin", "0")
 
+        // 键名是 request（不是旧格式 req_0），这是 QQ 返回空的主因之一
         val body = JSONObject()
             .put("comm", comm)
             .put(
-                "req_0",
+                "request",
                 JSONObject()
                     .put("module", MODULE)
                     .put("method", METHOD)
@@ -289,13 +356,16 @@ object QqLyricSource {
             MUSICU,
             HTTP_TAG,
             body.toString(),
-            "User-Agent", "okhttp/3.14.9",
-            "Referer", "https://y.qq.com/",
+            "User-Agent", "QQMusic 14090008(android 15)",
+            "Referer", "https://y.qq.com",
             "Content-Type", "application/json",
+            "Accept-Encoding", "gzip",
         )
         val text = reply.text() ?: return null
         val data = runCatching {
-            JSONObject(text).optJSONObject("req_0")?.optJSONObject("data")
+            val root = JSONObject(text)
+            root.optJSONObject("request")?.optJSONObject("data")
+                ?: root.optJSONObject("req_0")?.optJSONObject("data")
         }.getOrNull() ?: return null
 
         val cipher: String? = NcmLyrics.str(data, "lyric")
