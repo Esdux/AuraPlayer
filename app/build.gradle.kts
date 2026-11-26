@@ -96,6 +96,8 @@ android {
     }
 }
 dependencies {
+    // 词幕（Lyricon）状态栏歌词 provider
+    implementation("io.github.proify.lyricon:provider:0.1.70")
     implementation("com.github.Adonai:jaudiotagger:2.3.15")
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.work:work-runtime-ktx:2.11.0")

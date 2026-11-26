@@ -431,11 +431,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
             duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
             position = player.currentPosition.coerceAtLeast(0)
+        btm.m.auraplayer.lyrics.LyriconBridge.position(position)
             audioFormat = player.currentTracks.groups.firstOrNull { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
             loadLyrics(current)
             if (current?.cloud == false) localAudioDetails = (localAudioBase ?: btm.m.auraplayer.playback.AudioDetails()).withFormat(audioFormat)
             playing = player.isPlaying
+            btm.m.auraplayer.lyrics.LyriconBridge.playing(playing)
             playbackRequested = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             buffering = player.playbackState == Player.STATE_BUFFERING
             playbackSpeed = player.playbackParameters.speed
@@ -466,6 +468,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 controller?.let { player ->
                     streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
                     position = player.currentPosition.coerceAtLeast(0)
+        btm.m.auraplayer.lyrics.LyriconBridge.position(position)
                     duration = player.duration.takeIf { it > 0 } ?: current?.duration ?: 0
                     sleepRemaining = (playbackPreferences.sleepDeadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                 }
@@ -826,6 +829,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             if (current?.key == song.key) { localAudioBase = detail; localAudioDetails = detail.withFormat(audioFormat) }
         }
         lyricKey = song?.key; lyricJob?.cancel(); lyrics = emptyList(); resolvedLyricsVariant = null; hasDualTranslationSources = false; lyricsLoading = song != null
+        btm.m.auraplayer.lyrics.LyriconBridge.clear()
         if (song == null) return
         lyricJob = viewModelScope.launch {
             try {
@@ -833,6 +837,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     resolvedLyricsVariant = resolved
                     hasDualTranslationSources = resolved.hasDualTranslationSources
                     lyrics = resolved.select(lyricTranslationSource)
+                    runCatching {
+                        btm.m.auraplayer.lyrics.LyriconBridge.song(
+                            key = song?.key ?: return@runCatching,
+                            name = song?.title.orEmpty(),
+                            artist = song?.artist.orEmpty(),
+                            duration = song?.duration ?: 0L,
+                            lines = lyrics,
+                        )
+                    }
                     if (lyrics.isNotEmpty()) lyricsLoading = false
                 }
             } catch (e: CancellationException) { throw e }
@@ -842,6 +855,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun lyricsOptions(translation: Boolean, pronunciation: Boolean) {
         showTranslation = translation; showPronunciation = pronunciation
+        btm.m.auraplayer.lyrics.LyriconBridge.displays(translation, pronunciation)
         playbackPreferences.translation = translation; playbackPreferences.pronunciation = pronunciation
     }
     fun changeLyricTranslationSource(source: btm.m.auraplayer.playback.LyricTranslationSource) {
@@ -859,7 +873,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-    fun seekTo(value: Long) { controller?.seekTo(value.coerceIn(0L, duration.coerceAtLeast(0))); position = value.coerceIn(0L, duration.coerceAtLeast(0)) }
+    fun seekTo(value: Long) {
+        val target = value.coerceIn(0L, duration.coerceAtLeast(0))
+        controller?.seekTo(target)
+        position = target
+        // 词幕要求拖动/跳转用 seekTo，setPosition 只做连续同步
+        btm.m.auraplayer.lyrics.LyriconBridge.seek(target)
+    }
     fun queueTo(index: Int) { controller?.let { if (index in 0 until it.mediaItemCount) { it.seekToDefaultPosition(index); it.play() } } }
     fun removeQueue(index: Int) { controller?.let { if (index in 0 until it.mediaItemCount) it.removeMediaItem(index) } }
     fun moveQueue(from: Int, to: Int) { controller?.let {

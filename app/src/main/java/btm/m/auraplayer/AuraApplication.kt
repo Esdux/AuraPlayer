@@ -38,6 +38,8 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     @Volatile var endpoint: String = ""; private set
     override fun onCreate() {
         super.onCreate()
+        // 词幕（Lyricon）状态栏歌词：未安装时静默失败，不影响播放
+        runCatching { btm.m.auraplayer.lyrics.LyriconBridge.install(this) }
         settings = AuraSettings(this)
         navigationMaterial = btm.m.auraplayer.ui.navigation.NavigationMaterialStore(this)
         nowPlaying = btm.m.auraplayer.playback.NowPlayingSettings(this)
