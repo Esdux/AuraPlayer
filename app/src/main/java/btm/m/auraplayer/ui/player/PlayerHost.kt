@@ -3967,8 +3967,8 @@ private fun PlayerPagerUi(
                 onToggleFullscreen = {},
                 modifier = Modifier.fillMaxSize(),
                 ink = m.lyricInk,
-                // 播放器已有背景层：歌词页只挖空，不再自涂黑底
-                scrim = Color.Transparent,
+                // 旧层封面在歌词页尚未缩成小卡，用半透明底把它压下去，避免遮挡歌词
+                scrim = Color.Black.copy(alpha = .55f),
                 anchorFraction = appearance.lyricAnchor,
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
