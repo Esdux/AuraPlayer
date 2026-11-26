@@ -75,7 +75,9 @@ enum class LyricFormat(
         }
 
         private val QRC_HEADER = Regex("""^\[\d+,\d+\]\(\d+,\d+""")
-        private val KRC_HEADER = Regex("""^\[\d+,\d+\]<\d+,\d+,\d+>""")
+        // 放宽：酷狗有一部分歌词只有行级 [start,dur]（没有 <offset,dur,lang> 逐字标记），
+        // 旧规则要求 <...> 会让它落到 LRC，于是 [39138,3980] 被当成歌词文本显示出来。
+        private val KRC_HEADER = Regex("""^\[\d+,\d+\]""")
         private val YRC_HEADER = Regex("""^[{]\d+,\d+[}]""")
     }
 }
