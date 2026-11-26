@@ -7,7 +7,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
+import java.io.RandomAccessFile
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 /**
  * 酷狗歌词源：公开的 krcs 搜索 + download 链路。
@@ -15,12 +18,22 @@ import java.net.URLEncoder
  * 链路照抄 SPlayer（src/platform/android/apis/kugou-lyric.ts）：无签名、无 salt、无需登录，
  * 只需三个固定请求头。返回的是 base64 内容，krc 用 KrcDecoder 解，lrc 直接 UTF-8。
  *
+ * hash 用酷狗老算法，由本地文件算：MD5(文件前 256KB 的字节 + 文件大小十进制串的 ASCII 字节)。
+ * 搜索带上 hash 时酷狗直接给这一版录音对应的词，命中率明显高于纯 keyword；在线曲目拿不到
+ * 本地文件，hash 留空，仍按 keyword 搜，日志里写明 "hash unavailable"。
+ *
  * 统一出口是 [LyricSourceResult]（source="kugou"），日志另有 LyricSource 一行摘要。
  */
 object KugouLyricSource {
 
     private const val SOURCE = "kugou"
     private const val TAG = "KugouLyric"
+
+    /** 酷狗老 hash 只吃文件头 256KB。 */
+    private const val HASH_HEAD_BYTES = 256 * 1024
+
+    private const val HEX = "0123456789abcdef"
+
     private val client = OkHttpClient()
 
     private val headers = mapOf(
@@ -32,21 +45,26 @@ object KugouLyricSource {
     /**
      * 按曲目信息取酷狗歌词。
      * @param name 曲名
-     * @param hash 文件 hash，可空；空时只按名字搜
+     * @param hash 文件 hash，可空；空且给了 filePath 就按 [hashForFile] 现算
      * @param durationMs 时长（毫秒）
+     * @param filePath 本地音频文件路径（在线曲目为 null）
+     * @param fileSize 文件字节数；0 表示按 filePath 现读
      * @returns 统一结果；未命中为 null 并打一行 warn
      */
     suspend fun fetch(
         name: String,
         hash: String = "",
         durationMs: Long = 0L,
+        filePath: String? = null,
+        fileSize: Long = 0L,
     ): LyricSourcePayload? = withContext(Dispatchers.IO) {
         val keyword = name.trim()
         if (keyword.isEmpty()) {
             LyricSourceResult.logMiss(SOURCE, "empty name")
             return@withContext null
         }
-        val fetched = runCatching { download(keyword, hash, durationMs) }.getOrElse { error ->
+        val resolved = resolveHash(keyword, hash, filePath, fileSize)
+        val fetched = runCatching { download(keyword, resolved, durationMs) }.getOrElse { error ->
             LyricSourceResult.logMiss(SOURCE, error.toString())
             null
         } ?: run {
@@ -66,16 +84,25 @@ object KugouLyricSource {
         payload
     }
 
-    /** 手动匹配用的候选：krcs 搜索的前若干条（id 不是歌曲 id，取词仍按名字）。 */
-    suspend fun list(terms: String, durationMs: Long = 0L): List<LyricSourceHub.HubCandidate> =
+    /**
+     * 手动匹配用的候选：krcs 搜索的前若干条（id 不是歌曲 id，取词仍按名字）。
+     * @param filePath 本地音频文件路径；给了就让搜索带上文件 hash
+     */
+    suspend fun list(
+        terms: String,
+        durationMs: Long = 0L,
+        filePath: String? = null,
+        fileSize: Long = 0L,
+    ): List<LyricSourceHub.HubCandidate> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val found = get(searchUrl(terms, "", durationMs)) ?: return@runCatching emptyList()
+                val hash = resolveHash(terms, "", filePath, fileSize)
+                val found = get(searchUrl(terms, hash, durationMs)) ?: return@runCatching emptyList()
                 val candidates = org.json.JSONObject(found).optJSONArray("candidates")
                     ?: return@runCatching emptyList()
-                android.util.Log.i(
-                    "LyricSource",
-                    "kugou list terms=" + terms + " hits=" + candidates.length(),
+                Log.i(
+                    TAG,
+                    "list terms=" + terms + " hash=" + hash.take(8) + " hits=" + candidates.length(),
                 )
                 val rows = ArrayList<LyricSourceHub.HubCandidate>(candidates.length())
                 for (i in 0 until candidates.length()) {
@@ -100,6 +127,66 @@ object KugouLyricSource {
             }
         }
 
+    /**
+     * 酷狗老算法：hash = MD5(前 256KB 字节 + 文件大小十进制串)。
+     *
+     * 大小串按 ASCII 拼在文件头之后，两段一起喂进同一个 MD5，不是「先求文件头 md5 再拼」。
+     * 读不到文件（在线曲目、content:// 未落地、权限不足）时返回 null，调用方留空 hash。
+     */
+    fun hashForFile(filePath: String?, fileSize: Long = 0L): String? {
+        val path = filePath?.trim().orEmpty()
+        if (path.isEmpty()) return null
+        return try {
+            val file = File(path)
+            if (!file.isFile || !file.canRead()) return null
+            val size = if (fileSize > 0L) fileSize else file.length()
+            if (size <= 0L) return null
+            val head = ByteArray(HASH_HEAD_BYTES)
+            var read = 0
+            RandomAccessFile(file, "r").use { raf ->
+                while (read < head.size) {
+                    val n = raf.read(head, read, head.size - read)
+                    if (n <= 0) break
+                    read += n
+                }
+            }
+            if (read <= 0) return null
+            val digest = MessageDigest.getInstance("MD5")
+            digest.update(head, 0, read)
+            digest.update(size.toString().toByteArray(Charsets.US_ASCII))
+            val bytes = digest.digest()
+            val out = StringBuilder(bytes.size * 2)
+            for (b in bytes) {
+                val v = b.toInt() and 0xff
+                out.append(HEX[v ushr 4]).append(HEX[v and 0x0f])
+            }
+            out.toString()
+        } catch (error: Throwable) {
+            Log.w(TAG, "hash failed file=" + path + " " + error)
+            null
+        }
+    }
+
+    /** 调用方给的 hash 优先；否则用本地文件算；都不行就留空并写明 hash unavailable。 */
+    private fun resolveHash(
+        name: String,
+        hash: String,
+        filePath: String?,
+        fileSize: Long,
+    ): String {
+        val given = hash.trim()
+        if (given.isNotEmpty()) return given
+        val computed = hashForFile(filePath, fileSize)
+        if (computed != null) {
+            val size = fileSize.takeIf { it > 0L } ?: runCatching { File(filePath.orEmpty()).length() }
+                .getOrDefault(0L)
+            Log.i(TAG, "hash=" + computed.take(8) + " size=" + size + " file=" + filePath)
+            return computed
+        }
+        Log.i(TAG, "hash unavailable name=" + name.take(40) + " file=" + (filePath ?: "none") + " -> keyword search")
+        return ""
+    }
+
     /** 返回 (格式, 明文歌词)；未命中返回 null。 */
     private fun download(keyword: String, hash: String, durationMs: Long): Pair<String, String>? {
         val found = get(searchUrl(keyword, hash, durationMs)) ?: return null
@@ -119,7 +206,7 @@ object KugouLyricSource {
         val bytes = Base64.decode(content, Base64.DEFAULT)
         val text = if (krc) KrcDecoder.decode(bytes) else String(bytes, Charsets.UTF_8)
         if (text.isNullOrBlank()) return null
-        Log.i(TAG, "ok fmt=" + fmt + " len=" + text.length)
+        Log.i(TAG, "ok fmt=" + fmt + " len=" + text.length + " hash=" + hash.take(8))
         return fmt to text
     }
 

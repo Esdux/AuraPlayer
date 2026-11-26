@@ -61,13 +61,15 @@ object LyricSourceHub {
         durationMs: Long,
         neteaseId: String? = null,
         qqId: String? = null,
+        /** 本地文件路径：酷狗 hash 搜索用，在线曲目可为空 */
+        filePath: String? = null,
         budgetMs: Long = BUDGET_MS,
     ): Pick? = coroutineScope {
         val started = SystemClock.elapsedRealtime()
         val qq = async { QqLyricSource.fetch(title, artist, album, durationMs, qqId) }
         val netease = async { NeteaseLyricSource.fetch(title, artist, album, durationMs, neteaseId) }
         val kuwo = async { KuwoLyricSource.fetch(title, artist, album, durationMs) }
-        val kugou = async { KugouLyricSource.fetch(title, "", durationMs) }
+        val kugou = async { KugouLyricSource.fetch(title, "", durationMs, filePath = filePath) }
         val jobs = listOf(
             "qq" to qq,
             "netease" to netease,
@@ -104,11 +106,12 @@ object LyricSourceHub {
         artist: String,
         album: String,
         durationMs: Long,
+        filePath: String? = null,
     ): LyricSourcePayload? = when (source) {
         "qq" -> QqLyricSource.fetch(title, artist, album, durationMs, id)
         "netease" -> NeteaseLyricSource.fetch(title, artist, album, durationMs, id)
         "kuwo" -> KuwoLyricSource.fetchById(id, title, artist, album, durationMs)
-        "kugou" -> KugouLyricSource.fetch(title, "", durationMs)
+        "kugou" -> KugouLyricSource.fetch(title, "", durationMs, filePath = filePath)
         else -> null
     }
 
@@ -119,13 +122,14 @@ object LyricSourceHub {
         album: String,
         durationMs: Long,
         limitPerSource: Int = 6,
+        filePath: String? = null,
     ): List<HubCandidate> = withContext(Dispatchers.IO) {
         val terms = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
         if (terms.isBlank()) return@withContext emptyList()
         val rows = ArrayList<HubCandidate>()
         rows.addAll(NeteaseLyricSource.list(terms).take(limitPerSource))
         rows.addAll(KuwoLyricSource.list(terms).take(limitPerSource))
-        rows.addAll(KugouLyricSource.list(terms, durationMs).take(limitPerSource))
+        rows.addAll(KugouLyricSource.list(terms, durationMs, filePath = filePath).take(limitPerSource))
         rows.addAll(QqLyricSource.list(terms).take(limitPerSource))
         rows
     }
