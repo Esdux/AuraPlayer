@@ -2240,7 +2240,8 @@ private fun FullPlayerMetadataAndActionsLayer(
             landscapeGeom != null -> m.titleY
             // 进度条实际位置由 CoverScreen 的 Column 从底部顶出，与 metrics.seekY 差约 109dp，
             // 不能直接拿 seekY 当锚点；按实测比例落到进度条上方 20px（0.717 × 屏高）
-            else -> m.h * 0.717f
+            // 再上移 20px（20/2460 ≈ 0.008）→ 0.709
+            else -> m.h * 0.709f
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
