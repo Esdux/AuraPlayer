@@ -277,8 +277,14 @@ object LocalLibrary {
  */
 object LocalPlaybackSource {
     fun localUri(context: Context, song: Song): String? {
-        if (!song.cloud || song.uri.isBlank()) return null
+        // 云端曲在未解析出播放地址前 uri 就是空串，用它做前置条件会把本地优先整条挡掉
+        if (!song.cloud) return null
         LocalLibrary.warmUp(context)
+        if (LocalLibrary.current().isEmpty()) {
+            // 首次点击时预热可能还没跑完：同步读一次磁盘缓存（毫秒级），
+            // 否则断网时索引为空 → 只能走网络 → 播放失败
+            runCatching { LocalLibrary.ensure(context) }
+        }
         if (LocalLibrary.current().isEmpty()) return null
         val byId = if (song.netease) LocalLibrary.uriForMusicId(song.id) else null
         if (byId != null) return byId
