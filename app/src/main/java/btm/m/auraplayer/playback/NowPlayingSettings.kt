@@ -154,6 +154,10 @@ data class NowPlayingConfig(
     val lyricFormatPriority: List<String> = LyricFormat.DEFAULT_PRIORITY.map { it.name },
     /** 当前歌词缺逐字/翻译时，自动换用分数更高的源 */
     val lyricAutoUpgrade: Boolean = true,
+    /** 自动清理歌词头尾的元数据行（作词/作曲/制作人…） */
+    val lyricMetadataFilter: Boolean = true,
+    /** 自定义清理规则：按正则解释，非法则按文本包含 */
+    val lyricMetadataRules: List<String> = emptyList(),
     val colorThemes: Map<PlayerTheme, PlayerColorTheme> = emptyMap(),
     /** 播放页双页横滑：第 0 页封面、第 1 页歌词；false 回退到原合并层 */
     val pagerUi: Boolean = true,
@@ -261,6 +265,8 @@ internal object NowPlayingCodec {
         put("lyricCopyMode", c.lyricCopyMode.name)
         put("lyricFormatPriority", JSONArray(LyricFormat.priorityNames(c.lyricFormatPriority)))
         put("lyricAutoUpgrade", c.lyricAutoUpgrade)
+        put("lyricMetadataFilter", c.lyricMetadataFilter)
+        put("lyricMetadataRules", JSONArray(c.lyricMetadataRules))
         put("pagerUi", c.pagerUi)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
@@ -352,6 +358,10 @@ internal object NowPlayingCodec {
                 },
             ),
             lyricAutoUpgrade = j.optBoolean("lyricAutoUpgrade", defaults.lyricAutoUpgrade),
+            lyricMetadataFilter = j.optBoolean("lyricMetadataFilter", defaults.lyricMetadataFilter),
+            lyricMetadataRules = j.optJSONArray("lyricMetadataRules")?.let { arr ->
+                buildList { for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add) }
+            } ?: defaults.lyricMetadataRules,
             pagerUi = j.optBoolean("pagerUi", defaults.pagerUi),
         )
     }.getOrDefault(NowPlayingConfig())

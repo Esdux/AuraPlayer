@@ -326,6 +326,8 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 }
                 // 歌词格式优先级（可拖动排序）与自动升级
                 btm.m.auraplayer.ui.LyricSourcePreferences(state, store)
+                // 头尾元数据行清理与自定义规则
+                btm.m.auraplayer.ui.LyricMetadataPreferences(state, store)
             }
         }
         item {

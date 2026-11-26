@@ -837,7 +837,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 lyricRepository.resolveLyrics(song).collect { resolved ->
                     resolvedLyricsVariant = resolved
                     hasDualTranslationSources = resolved.hasDualTranslationSources
-                    lyrics = resolved.select(lyricTranslationSource)
+                    // 头尾元数据行（作词/作曲/制作人…）按设置清理，再交给渲染与词幕
+                    val selected = resolved.select(lyricTranslationSource)
+                    lyrics = btm.m.auraplayer.lyrics.LyricMetadataFilter.filter(
+                        selected,
+                        (getApplication() as? btm.m.auraplayer.AuraApplication)?.nowPlaying?.state?.value?.lyricMetadataFilter ?: true,
+                        (getApplication() as? btm.m.auraplayer.AuraApplication)?.nowPlaying?.state?.value?.lyricMetadataRules ?: emptyList(),
+                    )
                     runCatching {
                         btm.m.auraplayer.lyrics.LyriconBridge.song(
                             key = song?.key ?: return@runCatching,
