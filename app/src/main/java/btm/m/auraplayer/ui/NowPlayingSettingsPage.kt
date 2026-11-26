@@ -289,6 +289,7 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 }
                 SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
                 SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
+                SwitchPreference(tr("player_lyric_smart_wrap", "歌词智能换行"), checked = state.lyricSmartWrap) { value -> store.update { it.copy(lyricSmartWrap = value) } }
                 immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
                     Box(Modifier.blur(immersionBlur.dp)) {

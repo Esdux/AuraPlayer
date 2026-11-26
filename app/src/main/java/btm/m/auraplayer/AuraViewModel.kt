@@ -1532,7 +1532,30 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             else -> Unit
         }
     }
-    fun isFavorite(song: Song): Boolean = if (song.netease) song.id in cloudLikedIds else song.key in history.favorites()
+    private var favoriteSnapshotRev = -1
+    private var favoriteSnapshotLiked: Set<Long> = emptySet()
+    private var favoriteSnapshotCache: btm.m.auraplayer.data.FavoriteBridge.Snapshot? = null
+
+    /**
+     * 收藏判定快照：仅当本地收藏 revision 或在线集合实例变化时重建，
+     * 避免列表滚动时反复读 SharedPreferences 与归一化路径。
+     */
+    private fun favoriteSnapshot(): btm.m.auraplayer.data.FavoriteBridge.Snapshot {
+        val cached = favoriteSnapshotCache
+        val liked = cloudLikedIds
+        if (cached != null && favoriteSnapshotRev == history.revision && favoriteSnapshotLiked === liked) return cached
+        return btm.m.auraplayer.data.FavoriteBridge
+            .snapshot(getApplication(), history.favorites(), liked, cloudLikesReady)
+            .also {
+                favoriteSnapshotCache = it
+                favoriteSnapshotRev = history.revision
+                favoriteSnapshotLiked = liked
+            }
+    }
+
+    /** 统一收藏判定：本地键、musicId 反查、未告知（未加载）以外的指纹匹配任一命中即为已收藏 */
+    fun isFavorite(song: Song): Boolean =
+        btm.m.auraplayer.data.FavoriteBridge.isFavoriteUnified(getApplication(), song, favoriteSnapshot())
     fun toggleFavorite(song: Song) {
         if (!song.netease) { history.toggle(song); return }
         val user = account ?: run { error = tr("login_required", "请先登录网易云音乐"); return }
@@ -1548,6 +1571,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 app.api.likeSong(song.id, like)
                 if (generation != cloudGeneration || account?.userId != user.userId) return@launch
                 cloudLikedIds = if (like) cloudLikedIds + song.id else cloudLikedIds - song.id
+                // 取消在线收藏时清掉本地侧同曲，避免并集判定残留「已收藏」
+                if (!like) {
+                    val related = btm.m.auraplayer.data.FavoriteBridge.relatedLocalKeys(getApplication(), song)
+                        .mapTo(HashSet()) { btm.m.auraplayer.local.MusicIdIndex.normalizePath(it.removePrefix("local:")) }
+                    if (related.isNotEmpty()) {
+                        history.favorites()
+                            .filter { it.startsWith("local:") &&
+                                btm.m.auraplayer.local.MusicIdIndex.normalizePath(it.removePrefix("local:")) in related }
+                            .forEach { history.toggle(btm.m.auraplayer.data.Song(0, "", "", "", uri = it.removePrefix("local:"))) }
+                    }
+                }
                 val liked = cloudPlaylists.firstOrNull { it.specialType == 5 && it.creatorId == user.userId }
                 if (liked != null) {
                     cloudPlaylists = cloudPlaylists.map { if (it.id == liked.id) it.copy(count = (it.count + if (like) 1 else -1).coerceAtLeast(0)) else it }

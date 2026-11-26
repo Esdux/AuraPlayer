@@ -752,6 +752,7 @@ fun RearPlayerScreen(
                             lyricTheme = resolvedAppearance.lyricTheme,
                             tokyoLandmark = resolvedAppearance.tokyoSceneLandmark,
                             ink = ink,
+                            lyricSmartWrap = renderConfig.lyricSmartWrap,
                             onSeek = model::seekTo,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1036,6 +1037,7 @@ private fun RearEmbeddedLyricView(
     lyricTheme: btm.m.auraplayer.playback.LyricTheme,
     tokyoLandmark: btm.m.auraplayer.playback.TokyoSceneLandmark,
     ink: Color,
+    lyricSmartWrap: Boolean = true,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1072,6 +1074,7 @@ private fun RearEmbeddedLyricView(
                 textScale = lyricScale,
                 lineSpacingMultiplier = lineSpacingMultiplier,
                 horizontalPaddingDp = 0f,
+                lyricSmartWrap = lyricSmartWrap,
             )
             view.position(position, playing)
         },

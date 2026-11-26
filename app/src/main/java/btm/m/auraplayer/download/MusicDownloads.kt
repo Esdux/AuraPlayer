@@ -94,7 +94,7 @@ object MusicDownloads {
     private fun downloadRecord(song: Song, source: DownloadSource, name: String, cachedSource: String? = null) =
         JSONObject().put("id", song.id).put("title", song.title).put("artist", song.artist)
             .put("album", song.album).put("albumId", song.albumId).put("artistId", song.artistId).put("duration", song.duration)
-            .put("artwork", song.artwork).put("track", song.track).put("year", song.year)
+            .put("artwork", song.artwork).put("track", song.track).put("year", song.year).put("albumArtist", song.albumArtist)
             .put("artists", btm.m.auraplayer.data.encodeSongArtists(song.artists))
             .put("quality", source.quality.level).put("codec", source.codec).put("name", name)
             .put("cachedSource", cachedSource ?: "").put("started", System.currentTimeMillis())
@@ -137,7 +137,17 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             check(status == DownloadManager.STATUS_SUCCESSFUL && source.isFile) { "DOWNLOAD_FAILED" }
             val audio = AudioFileTools.decode(source, decoded, MusicTags(info.optString("title"), info.optString("artist"), info.optString("album"), info.optInt("track"), info.optInt("year")))
             val cover = audio.cover.takeIf { it.isNotEmpty() } ?: loadCover(info.optString("artwork"))
-            AudioFileTools.writeTags(audio, tagged, cover)
+            // 内嵌标签字段集对齐 SPlayer 的 embedMeta/embedCover，额外写音质标记；
+            // 写失败只回退到旧字段集，不推翻已解码音频（对齐 SPlayer 的 tagWarning 语义）。
+            val tagSpec = SongTagSpec.from(
+                info = info,
+                decoded = audio,
+                cover = cover,
+                qualityLabel = SongTagSpec.qualityLabelOf(info.optString("quality"), audio.codec),
+            )
+            if (!EmbeddedTagWriter.write(audio.file, tagged, audio.codec, tagSpec)) {
+                AudioFileTools.writeTags(audio, tagged, cover)
+            }
             val title = "${audio.tags.artist} - ${audio.tags.title}".replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(150)
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, "$title.${audio.codec}")

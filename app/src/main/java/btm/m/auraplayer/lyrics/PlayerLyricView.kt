@@ -143,6 +143,8 @@ class PlayerLyricView(context: Context) : View(context) {
     private var builtHorizontalInsetDp = -1f
     private var lyricTheme: LyricTheme = LyricTheme.BLUR
     private var builtLyricTheme: LyricTheme = LyricTheme.BLUR
+    private var smartWrap = true
+    private var builtSmartWrap = true
     private var tokyoLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK
     private var tokyoBillboardStyle: CityWalkBillboardStyle? = null
     private var themeSpec = lyricThemeSpec(LyricTheme.BLUR)
@@ -293,14 +295,15 @@ class PlayerLyricView(context: Context) : View(context) {
         lineSpacingMultiplier: Float = 1f,
         horizontalPaddingDp: Float = 26f,
         bgTextScale: Float = textScale,
+        lyricSmartWrap: Boolean = true,
     ) {
         val mode = (if (translation) 1 else 0) or (if (pronunciation) 2 else 0)
         val scale = textScale.coerceIn(.05f, 3.6f)
         val bgScale = if (bgTextScale <= 0.005f) 0f else bgTextScale.coerceIn(.05f, 3.6f)
         val spacing = lineSpacingMultiplier.coerceIn(.4f, 2.5f)
         val inset = horizontalPaddingDp.coerceIn(0f, 40f)
-        if (requestedSource === lines && below == mode && lyricScale == scale &&
-            bgLyricScale == bgScale && lineSpacingScale == spacing && horizontalInsetDp == inset
+        if (requestedSource === lines && below == mode && lyricScale == scale && bgLyricScale == bgScale &&
+            lineSpacingScale == spacing && horizontalInsetDp == inset && smartWrap == lyricSmartWrap
         ) return
         if (requestedSource !== lines) cancelPendingSeek()
         requestedSource = lines
@@ -309,8 +312,28 @@ class PlayerLyricView(context: Context) : View(context) {
         bgLyricScale = bgScale
         lineSpacingScale = spacing
         horizontalInsetDp = inset
+        smartWrap = lyricSmartWrap
         rebuild()
     }
+    /** 歌词智能换行开关：开 = 按 LyricWrap 分行，关 = 保留 StaticLayout 自动换行 */
+    fun lyricSmartWrap(enabled: Boolean) {
+        if (smartWrap == enabled) return
+        smartWrap = enabled
+        rebuild()
+    }
+
+    /**
+     * 整行时间歌词按 LyricWrap 结果重建为多行文本；逐字歌词保留原文本，避免音节索引与布局文本错位。
+     * 返回的行对象与原文同时间轴，只有 text 变成带换行的显示串。
+     */
+    private fun wrapLine(line: LyricLine, p: TextPaint, width: Int): LyricLine {
+        if (line.text.isBlank()) return line
+        val rows = LyricWrap.wrap(line.text, width.toFloat(), { p.measureText(it) })
+        if (rows.size <= 1) return line
+        return LyricLine(rows.joinToString("\n"), line.translation, line.roma, line.start, line.end,
+            line.opposite, null, null, null)
+    }
+
     /**
      * 聚焦行在歌词区域中的垂直位置（0 = 顶部，1 = 底部）。
      * 原实现硬编码 0.15f，改为可配置以支持「对齐位置」设置。
@@ -373,13 +396,13 @@ class PlayerLyricView(context: Context) : View(context) {
         // Keep the lyric body symmetric for normal and opposite (choral) alignment. The browse
         // timestamp is an overlay and must not permanently make right-aligned rows narrower.
         val lines = requestedSource; val mode = below; val scale = lyricScale; val bgScale = bgLyricScale
-        val spacing = lineSpacingScale; val insetDp = horizontalInsetDp
+        val spacing = lineSpacingScale; val insetDp = horizontalInsetDp; val wrapOn = smartWrap
         val activeTheme = lyricTheme
         val activeSpec = themeSpec
         // Retain the layout and appearance when the same content is attached again unchanged.
         if (source === lines && builtWidth == width && builtMode == mode && builtScale == scale &&
             builtBgScale == bgScale && builtLineSpacing == spacing && builtHorizontalInsetDp == insetDp &&
-            builtLyricTheme == activeTheme
+            builtLyricTheme == activeTheme && builtSmartWrap == wrapOn
         ) return
         val gen = ++generation
         val targetWidth = width
@@ -396,20 +419,21 @@ class PlayerLyricView(context: Context) : View(context) {
                     ensureActive()
                     val p = paint(30f * scale, activeSpec.mainWeight, activeSpec.italicMain, activeSpec.letterSpacing)
                     val tp = paint(17f * (if (bgScale > 0f) bgScale else .05f), activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
-                    val main = layout(line.text, p, textWidth, line.opposite)
+                    val shown = if (wrapOn && !line.hasWords()) wrapLine(line, p, textWidth) else line
+                    val main = layout(shown.text, p, textWidth, line.opposite)
                     val under = if (bgScale > 0f) line.under(mode)?.let { layout(it, tp, textWidth, line.opposite) } else null
                     val bp = paint(17f * scale, activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
                     val bg = line.bg?.let { layout(it.text, bp, textWidth, line.opposite) }
                     val bgXs = line.bg?.let { b -> FloatArray(b.text.length + 1) { bg!!.getPrimaryHorizontal(it) } } ?: FloatArray(0)
                     val bgGlow = line.bg?.takeIf { it.hasWords() }?.let { LyricGlowMask.build(it, bg, bgXs, TextPaint(bp), 5f * d, LyricWordRenderer.GLOW_MIN_MS) }
-                    val xs = FloatArray(line.text.length + 1) { main.getPrimaryHorizontal(it) }
-                    val glow = if (line.hasWords()) LyricGlowMask.build(line, main, xs, TextPaint(p), 5f * d, LyricWordRenderer.GLOW_MIN_MS) else null
+                    val xs = FloatArray(shown.text.length + 1) { main.getPrimaryHorizontal(it) }
+                    val glow = if (shown.hasWords()) LyricGlowMask.build(shown, main, xs, TextPaint(p), 5f * d, LyricWordRenderer.GLOW_MIN_MS) else null
                     val contentW = maxOf(
                         main.maxLineWidth(),
                         bg?.maxLineWidth() ?: 0f,
                         under?.maxLineWidth() ?: 0f,
                     ).coerceIn(1f, textWidth.toFloat())
-                    Row(line, main, under, p, tp, xs, glow, bg, bp, bgXs, bgGlow,
+                    Row(shown, main, under, p, tp, xs, glow, bg, bp, bgXs, bgGlow,
                         main.height + (if (bg == null) 0f else bg.height + 3 * d) + (if (under == null) 0f else under.height + 5 * d),
                         contentW)
                 }
@@ -426,7 +450,7 @@ class PlayerLyricView(context: Context) : View(context) {
             prepared.forEach { (key, bitmap) -> masks.put(key, bitmap) }
             maskBlend.reset(prepared.keys)
             builtWidth = targetWidth; builtMode = mode; builtScale = scale; builtBgScale = bgScale
-            builtLineSpacing = spacing; builtHorizontalInsetDp = insetDp; builtLyricTheme = activeTheme
+            builtLineSpacing = spacing; builtHorizontalInsetDp = insetDp; builtLyricTheme = activeTheme; builtSmartWrap = wrapOn
             heights = FloatArray(rows.size) { rows[it].height }
             var y = 0f
             base = FloatArray(rows.size) { i -> y.also { y += heights[i] + rowGapPx } }

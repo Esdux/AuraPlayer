@@ -158,6 +158,8 @@ data class NowPlayingConfig(
     val lyricMetadataFilter: Boolean = true,
     /** 自定义清理规则：按正则解释，非法则按文本包含 */
     val lyricMetadataRules: List<String> = emptyList(),
+    /** 歌词智能换行：按 SPlayer 规则在空格/标点后断行并避头尾，关闭回到 StaticLayout 自动换行 */
+    val lyricSmartWrap: Boolean = true,
     val colorThemes: Map<PlayerTheme, PlayerColorTheme> = emptyMap(),
     /** 播放页双页横滑：第 0 页封面、第 1 页歌词；false 回退到原合并层 */
     val pagerUi: Boolean = true,
@@ -267,6 +269,7 @@ internal object NowPlayingCodec {
         put("lyricAutoUpgrade", c.lyricAutoUpgrade)
         put("lyricMetadataFilter", c.lyricMetadataFilter)
         put("lyricMetadataRules", JSONArray(c.lyricMetadataRules))
+        put("lyricSmartWrap", c.lyricSmartWrap)
         put("pagerUi", c.pagerUi)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
@@ -362,6 +365,7 @@ internal object NowPlayingCodec {
             lyricMetadataRules = j.optJSONArray("lyricMetadataRules")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add) }
             } ?: defaults.lyricMetadataRules,
+            lyricSmartWrap = j.optBoolean("lyricSmartWrap", defaults.lyricSmartWrap),
             pagerUi = j.optBoolean("pagerUi", defaults.pagerUi),
         )
     }.getOrDefault(NowPlayingConfig())

@@ -334,6 +334,8 @@ internal fun CoverScreen(
                     IconCircleButton(
                         icon = if (lyricsActive) R.drawable.ic_player_lyrics_on else R.drawable.ic_player_lyrics,
                         label = "歌词页",
+                        // vector 内容约占 viewport 六成，放大后与其他键视觉等高
+                        iconSize = 24.dp,
                         buttonSize = 46.dp,
                         tint = resolvedInk,
                         selected = lyricsActive,
@@ -347,6 +349,7 @@ internal fun CoverScreen(
                         icon = if (liked) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite,
                         label = if (liked) "取消收藏" else "收藏",
                         buttonSize = 46.dp,
+                        iconSize = 32.dp,
                         tint = resolvedInk,
                         selected = liked,
                         onClick = onLike,
@@ -357,7 +360,7 @@ internal fun CoverScreen(
                         glyph = CoverGlyph.Download,
                         label = "下载",
                         buttonSize = 46.dp,
-                        glyphSize = 21.dp,
+                        glyphSize = 20.dp,
                         tint = resolvedInk.copy(alpha = if (downloadEnabled) .92f else .32f),
                         background = Color.Transparent,
                         enabled = downloadEnabled,
