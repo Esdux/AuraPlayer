@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -232,9 +233,10 @@ private fun LyricTopRow(
                 )
             }
         }
-        // 同尺寸 44dp、同处 Row 居中，天然与左侧小封面中心对齐
+        // 横条 26dp 与封面起点 status+28dp 相差 4dp，按钮上移抵消后与封面中心齐平
         Box(
             Modifier
+                .offset(y = (-4).dp)
                 .size(44.dp)
                 .clip(CircleShape)
                 .clickable(onClick = onMore)
