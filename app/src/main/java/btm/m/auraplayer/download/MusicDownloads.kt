@@ -170,7 +170,14 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
                 put(MediaStore.Audio.Media.MIME_TYPE, if (audio.codec == "flac") "audio/flac" else "audio/mpeg")
                 put(MediaStore.Audio.Media.TITLE, audio.tags.title); put(MediaStore.Audio.Media.ARTIST, audio.tags.artist)
                 put(MediaStore.Audio.Media.ALBUM, audio.tags.album)
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/Aura Player/"); put(MediaStore.Audio.Media.IS_PENDING, 1)
+                // 保存位置可在设置里改；MediaStore 要求相对路径以 / 结尾
+                put(
+                    MediaStore.Audio.Media.RELATIVE_PATH,
+                    ((context as? btm.m.auraplayer.AuraApplication)
+                        ?.nowPlaying?.state?.value?.downloadFolder
+                        ?: "Music/Aura Player").trimEnd('/') + "/",
+                )
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
             }
             val uri = context.contentResolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: error("MEDIASTORE_INSERT_FAILED")
             published = uri

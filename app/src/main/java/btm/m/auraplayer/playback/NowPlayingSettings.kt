@@ -155,6 +155,8 @@ data class NowPlayingConfig(
     /** 当前歌词缺逐字/翻译时，自动换用分数更高的源 */
     val lyricAutoUpgrade: Boolean = true,
     /** 自动清理歌词头尾的元数据行（作词/作曲/制作人…） */
+    /** 下载保存位置（MediaStore 相对路径，如 Music/Aura Player） */
+    val downloadFolder: String = "Music/Aura Player",
     val lyricMetadataFilter: Boolean = true,
     /** 自定义清理规则：按正则解释，非法则按文本包含 */
     val lyricMetadataRules: List<String> = emptyList(),
@@ -267,6 +269,7 @@ internal object NowPlayingCodec {
         put("lyricCopyMode", c.lyricCopyMode.name)
         put("lyricFormatPriority", JSONArray(LyricFormat.priorityNames(c.lyricFormatPriority)))
         put("lyricAutoUpgrade", c.lyricAutoUpgrade)
+        put("downloadFolder", c.downloadFolder)
         put("lyricMetadataFilter", c.lyricMetadataFilter)
         put("lyricMetadataRules", JSONArray(c.lyricMetadataRules))
         put("lyricSmartWrap", c.lyricSmartWrap)
@@ -361,6 +364,8 @@ internal object NowPlayingCodec {
                 },
             ),
             lyricAutoUpgrade = j.optBoolean("lyricAutoUpgrade", defaults.lyricAutoUpgrade),
+            downloadFolder = j.optString("downloadFolder", defaults.downloadFolder).takeIf { it.isNotBlank() }
+                ?: defaults.downloadFolder,
             lyricMetadataFilter = j.optBoolean("lyricMetadataFilter", defaults.lyricMetadataFilter),
             lyricMetadataRules = j.optJSONArray("lyricMetadataRules")?.let { arr ->
                 buildList { for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let(::add) }

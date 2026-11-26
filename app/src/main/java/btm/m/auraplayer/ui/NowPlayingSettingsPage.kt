@@ -228,6 +228,12 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 SwitchPreference(tr("player_open_notification", "从媒体通知进入时显示正在播放界面"), checked = state.openFromNotification) { value -> store.update { it.copy(openFromNotification = value) } }
                 SwitchPreference(tr("player_show_audio_info", "正在播放界面显示音频信息"), checked = state.showAudioInfo) { value -> store.update { it.copy(showAudioInfo = value) } }
                 SwitchPreference(tr("player_swipe_tracks", "左右滑动切歌"), checked = state.swipeTracks) { value -> store.update { it.copy(swipeTracks = value) } }
+                GlassDropdownPreference(
+                    title = tr("player_download_folder", "下载保存位置"),
+                    items = downloadFolderOptions,
+                    selectedIndex = downloadFolderOptions.indexOf(state.downloadFolder).coerceAtLeast(0),
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> store.update { it.copy(downloadFolder = downloadFolderOptions[index]) } }
                 SliderPreference(
                     tr("player_lyric_anchor", "当前行在歌词区域的位置"),
                     state.lyricAnchor,
@@ -493,6 +499,14 @@ internal fun playerWeatherLabels(): List<String> = listOf(
     tr("player_effect_none", "不显示"),
     tr("player_effect_snow", "降雪"),
     tr("player_effect_rain", "降雨"),
+)
+
+/** 下载保存位置预设（MediaStore 相对路径，不含结尾斜杠） */
+private val downloadFolderOptions = listOf(
+    "Music/Aura Player",
+    "Music",
+    "Download/Aura Player",
+    "Music/Download",
 )
 
 internal fun lyricCopyModeLabels(): List<String> = listOf(
