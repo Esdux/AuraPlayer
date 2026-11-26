@@ -54,10 +54,12 @@ object PlaylistCache {
             val accounts = if (provider.isBlank()) accountKeys(app) else listOf(accountKey(app, provider))
             val providers = if (provider.isBlank()) listOf("", PROVIDER_QQ) else listOf(provider)
             var best: CachedPlaylist? = null
-            for (account in accounts) for (item in providers) {
-                val entry = read(file(app, account, item, playlistId)) ?: continue
-                if (entry.playlistId != playlistId) continue
-                if (best == null || entry.fetchedAt > best.fetchedAt) best = entry
+            for (account in accounts) {
+                for (item in providers) {
+                    val entry = read(file(app, account, item, playlistId)) ?: continue
+                    if (entry.playlistId != playlistId) continue
+                    if (best == null || entry.fetchedAt > best.fetchedAt) best = entry
+                }
             }
             val hit = best ?: return@withContext null
             val age = System.currentTimeMillis() - hit.fetchedAt
@@ -98,12 +100,14 @@ object PlaylistCache {
                 val app = context.applicationContext
                 val accounts = if (provider.isBlank()) accountKeys(app) else listOf(accountKey(app, provider))
                 val providers = if (provider.isBlank()) listOf("", PROVIDER_QQ) else listOf(provider)
-                for (account in accounts) for (item in providers) {
-                    val target = file(app, account, item, playlistId)
-                    if (!target.isFile) continue
-                    val root = runCatching { JSONObject(target.readText()) }.getOrNull() ?: continue
-                    root.put("stale", true)
-                    writeAtomic(target, root.toString())
+                for (account in accounts) {
+                    for (item in providers) {
+                        val target = file(app, account, item, playlistId)
+                        if (!target.isFile) continue
+                        val root = runCatching { JSONObject(target.readText()) }.getOrNull() ?: continue
+                        root.put("stale", true)
+                        writeAtomic(target, root.toString())
+                    }
                 }
             }
         }

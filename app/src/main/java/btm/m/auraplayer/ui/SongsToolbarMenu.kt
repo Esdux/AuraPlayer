@@ -32,9 +32,11 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.SongSort
+import btm.m.auraplayer.local.LocalIndexRefresh
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Refresh
@@ -67,6 +69,7 @@ internal fun SongsToolbarMenu(
     var sortExpanded by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val colors = glassDropdownColors()
+    val context = LocalContext.current
     fun dismiss() {
         sortExpanded = false
         menuOpen = false
@@ -84,6 +87,8 @@ internal fun SongsToolbarMenu(
         DropdownItem(tr("multi_select", "多选"), icon = { modifier -> Image(MiuixIcons.Regular.SelectAll, null, modifier.size(22.dp), colorFilter = ColorFilter.tint(iconColor)) }),
         DropdownItem(tr("sort", "排序"),
             icon = { modifier -> Image(MiuixIcons.Regular.Sort, null, modifier.size(22.dp), colorFilter = ColorFilter.tint(iconColor)) }),
+        DropdownItem(tr("update_index", "更新本地索引库"),
+            icon = { modifier -> Image(MiuixIcons.Regular.Refresh, null, modifier.size(22.dp), colorFilter = ColorFilter.tint(iconColor)) }),
     )
     Box {
         GlassToolbarIconButton(AuraMoreHorizontalIcon, tr("more", "更多")) {
@@ -125,6 +130,7 @@ internal fun SongsToolbarMenu(
                                     0 -> select(model::refreshLibrary)
                                     1 -> select { if (model.sortedSongs.isNotEmpty()) model.play(model.sortedSongs, shuffle = true) }
                                     2 -> select(onEnterMultiSelect)
+                                    4 -> select { LocalIndexRefresh.refresh(context) }
                                     else -> sortExpanded = !sortExpanded
                                 }
                             },

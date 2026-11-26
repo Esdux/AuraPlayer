@@ -86,17 +86,20 @@ object LocalLibrary {
     /**
      * 强制重扫并写缓存，失败时返回旧缓存
      *
-     * 本函数本来就不比对签名（[ensure] 才比对），[force] 为真时连"扫到空就留旧快照"的兜底也绕开，
-     * 用来响应「立即更新本地索引库」：全量重扫 MediaStore、重建 musicId 索引、无条件写盘。
+     * 本函数本来就不比对签名（[ensure] 才比对），所以 [force] 就是「立即全量重扫」：
+     * 重扫 MediaStore、重建 musicId 索引、写盘并把签名写回；即使写缓存失败也接受本次扫描结果。
+     * 扫到空（通常是没权限）时仍保留旧快照，避免误清索引。
      */
     fun rescan(context: Context, force: Boolean = false): List<LocalTrack> {
         val app = context.applicationContext
         val index = MusicIdIndex.of(app)
         indexRef = index
         val scanned = runCatching { query(app, index) }.getOrDefault(emptyList())
-        if (!force && scanned.isEmpty() && tracks.isNotEmpty()) return tracks
+        // force 也保留这层兜底：读不到 MediaStore（没权限）时不能把已有索引清空
+        if (scanned.isEmpty() && tracks.isNotEmpty()) return tracks
         val sig = signature(app)
-        if (runCatching { writeCache(app, scanned, sig) }.isSuccess) {
+        val written = runCatching { writeCache(app, scanned, sig) }.isSuccess
+        if (written || force) {
             tracks = scanned
             loadedSignature = sig
             index.setSignature(sig)
