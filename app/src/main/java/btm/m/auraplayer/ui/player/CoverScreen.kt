@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -228,10 +229,9 @@ internal fun CoverScreen(
             }
 
             // 余量放在信息与进度之间：信息紧贴封面，进度与控制贴底
+            // 进度条位置由下方固定块从底部顶上来决定，中间插固定元素只会压缩 weight，
+            // 所以整块下沉要用 offset 做纯视觉位移（见下方进度条与控制行）
             Spacer(Modifier.weight(1f))
-            // 进度条 + 控制行整块下移 21px（≈7.3dp）：这里是 Column 流式布局，
-            // 位置由 weight 剩余空间决定，改 metrics.seekY 不会影响它们
-            Spacer(Modifier.height(7.3.dp))
 
             // 4. 进度条：复用播放器原本的 PlayerProgressSection（含发光/拖拽/无障碍）
             if (model != null && song != null && appearance != null && coverPalette != null && backdrop != null) {
@@ -250,7 +250,8 @@ internal fun CoverScreen(
                     footerHeight = 20.dp,
                     horizontalInset = 20.dp,
                     onQualityMenuExpanded = {},
-                    modifier = Modifier.fillMaxWidth(),
+                    // 进度条 + 控制行整块下沉 21px（≈7.3dp），不改布局流
+                    modifier = Modifier.fillMaxWidth().offset(y = 7.3.dp),
                 )
             } else Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
                 CoverProgressBar(
@@ -275,7 +276,8 @@ internal fun CoverScreen(
 
             // 5. 五个圆形按钮：模式 / 上一首 / 播放暂停 / 下一首 / 队列
             Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp).height(72.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp).height(72.dp)
+                    .offset(y = 7.3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
