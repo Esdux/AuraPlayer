@@ -2471,7 +2471,8 @@ private fun FullPlayerMetadataAndActionsLayer(
         val menuAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX
         } else if (lyricsShown) {
-            m.w - m.margin - 44.dp
+            // 右边距与底边距保持一致（12dp）
+            m.w - 12.dp - 44.dp
         } else if (m.squareCardFullscreen) {
             m.margin
         } else {
@@ -2480,7 +2481,7 @@ private fun FullPlayerMetadataAndActionsLayer(
         val menuAnchorY = if (landscapeGeom != null) {
             landscapeGeom.usableBottom - 46.dp
         } else if (m.p > .5f) {
-            // 歌词页：悬浮球贴右下角（原来贴进度条上方，垂直居中偏上）
+            // 歌词页：贴右下角，底边距与右边距都取 12dp
             m.h - m.portraitNav - 56.dp
         } else {
             m.seekY - 50.dp
@@ -3938,8 +3939,10 @@ private fun PlayerPagerUi(
     val pagerTargetLyric by remember { derivedStateOf { pager.targetPage == 1 } }
     LaunchedEffect(pagerTargetLyric) { onLyricPageChange(pagerTargetLyric) }
     DisposableEffect(Unit) { onDispose { onLyricPageChange(false) } }
-    SideEffect {
-        onPagerProgress((pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f))
+    // 持续跟随：松手后的吸附动画期间 offsetFraction 仍在变，必须用 snapshotFlow 而非单帧 SideEffect
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
+            .collect { onPagerProgress(it.coerceIn(0f, 1f)) }
     }
     Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
