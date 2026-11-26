@@ -790,8 +790,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
-            // 始终保留旧层封面：它自带 mini → 播放页的位移/缩放插值，
-            // 新 UI 只在其位置留占位，展开动画天然连贯
+            // 旧层封面始终绘制：保证迷你条→封面页的连贯动画与封面页正常显示。
+            // 已知瑕疵：歌词页会保留一张收缩小卡（后续用 pager 页状态精确门控再修）
             showCover = true,
         )
 
@@ -3899,10 +3899,8 @@ private fun PlayerPagerUi(
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }
             .distinctUntilChanged()
-            .collect { page ->
-                if (page == 1 && !lyricsOpen) onLyrics()
-                if (page == 0 && lyricsOpen) onLyrics()
-            }
+            // 页与状态不一致时才翻转，避免重复 toggle 把页又推回去
+            .collect { page -> if ((page == 1) != lyricsOpen) onLyrics() }
     }
     Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
@@ -3965,16 +3963,22 @@ private fun PlayerPagerUi(
                 anchorFraction = appearance.lyricAnchor,
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
+                // 只在歌词页推进歌词，封面页时暂停渲染
+                active = pager.settledPage == 1,
                 onSeek = { model.seekTo(it) },
                 onSwipeToCover = { scope.launch { pager.animateScrollToPage(0) } },
             )
         }
     }
 
-    // 队列面板：新分支下旧 chrome 层不渲染，这里复用原来的 PlayerQueue
+    // 队列面板：覆盖在封面范围内（不是全屏），打开时封面让位
     if (queueOpen) {
-        Box(Modifier.fillMaxSize()) {
-            PlayerQueue(model = model, backdrop = backdrop)
+        val queueW = m.w - 2 * m.margin
+        val queueH = m.h * .56f
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.width(queueW).height(queueH).padding(12.dp)) {
+                PlayerQueue(model = model, backdrop = backdrop, modifier = Modifier.fillMaxSize())
+            }
         }
     }
     }

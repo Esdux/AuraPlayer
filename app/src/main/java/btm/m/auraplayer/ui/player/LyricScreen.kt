@@ -83,6 +83,8 @@ fun LyricScreen(
     onSeek: (Long) -> Unit = {},
     /** 在歌词区向左滑时切回封面页（歌词 View 会吃掉水平拖动，这里主动触发） */
     onSwipeToCover: () -> Unit = {},
+    /** 本页是否处于激活（可见）状态：为 false 时停止推进歌词，省 CPU */
+    active: Boolean = true,
     modifier: Modifier = Modifier,
     ink: Color = Color.White,
     scrim: Color = Color.Black,
@@ -166,6 +168,8 @@ fun LyricScreen(
                         )
                         it.anchorFraction(anchorFraction)
                         it.lyricOffset(offsetMs)
+                        // 未激活（不在歌词页）时不推进时间，避免后台持续重绘
+                        if (active) it.position(position, isPlaying)
                         it.onSeek = onSeek
                         it.position(position, isPlaying)
                     },
