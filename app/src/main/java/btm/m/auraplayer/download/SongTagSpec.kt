@@ -28,6 +28,8 @@ class SongTagSpec(
     val qualityLabel: String = "",
     /** 内嵌歌词，空串表示不写 */
     val lyrics: String = "",
+    /** 网易云 163 key 注释值（Base64 密文），空则不写 */
+    val ncm163Key: String = "",
     /** 封面原始字节，空数组表示不写 */
     val cover: ByteArray = byteArrayOf(),
 ) {
@@ -69,6 +71,13 @@ class SongTagSpec(
                 quality = info.optString("quality"),
                 qualityLabel = qualityLabel,
                 lyrics = lyrics,
+                // 163 key 注释：网易云 id + 标题/歌手/专辑，AES 后写进 COMM / Vorbis
+                ncm163Key = Ncm163Key.encode(
+                    info.optLong("id"),
+                    tags.title.ifBlank { info.optString("title") },
+                    artists.ifBlank { info.optString("artist") },
+                    tags.album.ifBlank { info.optString("album") },
+                ),
                 cover = cover,
             )
         }

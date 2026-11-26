@@ -193,7 +193,8 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
         } finally { decoded.delete(); tagged.delete() }
     }
     private fun loadCover(url: String): ByteArray {
-        if (!url.startsWith("https://")) return byteArrayOf()
+        // 网易云封面常给 http://，之前只认 https 导致 APIC 一直为空
+        if (!url.startsWith("http")) return byteArrayOf()
         return runCatching {
             OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build().newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) return@use byteArrayOf()

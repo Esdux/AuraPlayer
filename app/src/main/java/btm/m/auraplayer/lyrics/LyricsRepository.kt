@@ -49,11 +49,15 @@ class LyricsRepository(
      * 放在本类是因为 LyricLine 的时间/文本字段是包内可见，外部包读不到。
      */
     suspend fun embeddedLrc(song: Song): String = runCatching {
-        resolveLyrics(song).firstOrNull()?.primaryLines.orEmpty().joinToString(System.lineSeparator()) { line ->
+        val sep = System.lineSeparator()
+        resolveLyrics(song).firstOrNull()?.primaryLines.orEmpty().joinToString(sep) { line ->
             val ms = line.start.toLong()
             val stamp = String.format("[%02d:%02d.%02d]", ms / 60000, ms / 1000 % 60, ms % 1000 / 10)
             val translated = line.translation
-            stamp + if (translated.isNullOrBlank()) line.text else line.text + " / " + translated
+            // 原文与翻译各占一行且共用同一时间戳（网易云/QRC 的通行写法），
+            // 不用「原文 / 翻译」合并成一行
+            if (translated.isNullOrBlank()) stamp + line.text
+            else stamp + line.text + sep + stamp + translated
         }
     }.getOrDefault("")
 

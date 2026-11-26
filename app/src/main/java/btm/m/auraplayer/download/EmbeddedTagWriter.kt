@@ -63,6 +63,7 @@ object EmbeddedTagWriter {
         if (spec.quality.isNotBlank()) frames.write(userTextFrame(QUALITY_KEY, spec.quality))
         if (spec.qualityLabel.isNotBlank()) frames.write(userTextFrame(QUALITY_LABEL_KEY, spec.qualityLabel))
         if (spec.lyrics.isNotBlank()) frames.write(lyricsFrame(spec.lyrics))
+        if (spec.ncm163Key.isNotBlank()) frames.write(commentFrame(Ncm163Key.COMMENT, spec.ncm163Key))
         if (spec.cover.isNotEmpty()) frames.write(pictureFrame(spec.cover))
 
         RandomAccessFile(input, "r").use { source ->
@@ -113,6 +114,14 @@ object EmbeddedTagWriter {
     /** 非同步歌词 USLT：编码 + 语言(3) + 内容描述 + NUL + 歌词 */
     private fun lyricsFrame(text: String): ByteArray =
         frame("USLT", byteArrayOf(3) + "und".toByteArray(UTF_8) + byteArrayOf(0) + text.toByteArray(UTF_8))
+
+    /** 注释 COMM：编码 + 语言 + 描述 + NUL + 文本（网易云 163 key 用它承载） */
+    private fun commentFrame(description: String, text: String): ByteArray =
+        frame(
+            "COMM",
+            byteArrayOf(3) + "und".toByteArray(UTF_8) + byteArrayOf(0) +
+                description.toByteArray(UTF_8) + byteArrayOf(0) + text.toByteArray(UTF_8),
+        )
 
     /** 封面 APIC：编码 + MIME + NUL + 图片类型(3=front cover) + 描述 + NUL + 数据 */
     private fun pictureFrame(cover: ByteArray): ByteArray =
@@ -175,6 +184,9 @@ object EmbeddedTagWriter {
         if (spec.year > 0) field("DATE", spec.year.toString())
         if (spec.trackNumber > 0) field("TRACKNUMBER", spec.trackNumber.toString())
         if (spec.discNumber > 0) field("DISCNUMBER", spec.discNumber.toString())
+        field("LYRICS", spec.lyrics)
+        // 网易云 163 key 在 flac 里用同名 Vorbis 字段承载
+        field(Ncm163Key.COMMENT, spec.ncm163Key)
         field(QUALITY_KEY, spec.quality)
         field(QUALITY_LABEL_KEY, spec.qualityLabel)
         field("LYRICS", spec.lyrics.replace("\n", "\\n").replace("\r", ""))
