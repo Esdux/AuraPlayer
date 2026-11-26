@@ -56,6 +56,18 @@ class LyricsRepository(
 
     fun resolveLyrics(song: Song): Flow<ResolvedLyrics> = flow {
         cache[song.key]?.let { emit(it); return@flow }
+        // 手动匹配过的那首：覆盖表里指定的来源与 ID 优先，取不到才落回下面的自动竞速。
+        val manual = withContext(Dispatchers.IO) { ManualLyricOverrideStore.of(context).get(song.key) }
+        if (manual != null) {
+            val manualLines = ManualLyricMatch.linesOf(manual)
+            if (manualLines.isNotEmpty()) {
+                val resolved = ResolvedLyrics(primaryLines = manualLines)
+                cache[song.key] = resolved
+                if (song.cloud) withContext(Dispatchers.IO) { writeDiskLyrics(song.key, manualLines) }
+                emit(resolved)
+                return@flow
+            }
+        }
         var own = withContext(Dispatchers.IO) {
             if (song.cloud) readDiskLyrics(song.key) else local(song)
         }

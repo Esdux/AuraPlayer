@@ -1,0 +1,297 @@
+package btm.m.auraplayer.local
+
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * 本地音频路径与网易云 musicId 的双向索引，持久化为应用私有目录 JSON
+ *
+ * key 规则与 SPlayer 一致，路径哈希为主键、文件名 + 字节数为备用键：
+ * - p: sha1(归一化路径) 前 16 位十六进制，归一化 = 去 query、反斜杠转正斜杠、trim、小写
+ * - f: 文件名小写 + ":" + size，MediaStore 重建 _ID 后仍能命中同一文件
+ * musicId 取自音频内嵌 163 key（Base64 + AES-128-ECB），解不出时该条目不登记，避免污染按 id 反查
+ *
+ * 落盘结构：
+ * {"version":1,"signature":"条目数:最大DATE_MODIFIED","updatedAt":毫秒,
+ *  "entries":{"p:1a2b3c4d5e6f7890":{"path":"content://media/external/audio/media/42",
+ *    "musicId":1234567,"size":8123456,"title":"晴天","artist":"周杰伦","durationMs":269000,
+ *    "keys":["p:1a2b3c4d5e6f7890","f:晴天.mp3:8123456"],"updatedAt":毫秒}}}
+ */
+class MusicIdIndex private constructor(context: Context) {
+
+
+    data class Entry(
+        val path: String,
+        val musicId: Long,
+        val sizeBytes: Long,
+        val title: String,
+        val artist: String,
+        val durationMs: Long,
+        val keys: List<String>,
+        val updatedAt: Long,
+    )
+
+    private val appContext = context.applicationContext
+    private val file = File(appContext.filesDir, FILE_DIR).apply { if (!isDirectory) mkdirs() }
+        .resolve(FILE_NAME)
+    private val entries = LinkedHashMap<String, Entry>()
+    private val aliases = HashMap<String, String>()
+    private val byId = HashMap<Long, Entry>()
+    private val byFingerprint = HashMap<String, Entry>()
+    private var pendingWrites = 0
+    private var dirty = false
+
+    @Volatile
+    var signature: String = ""
+        private set
+
+    init {
+        runCatching { load() }
+    }
+
+    /** 条目数 */
+    @Synchronized
+    fun size(): Int = entries.size
+
+    /** 路径 → musicId；path 是 content uri 或绝对路径，fileName/size 缺省时只用路径哈希键 */
+    @Synchronized
+    fun lookup(path: String): Long? {
+        val entry = resolve(path) ?: return null
+        return entry.musicId
+    }
+
+    /** 路径 + 文件名 + 字节数 → musicId，备用键命中 MediaStore 换 id 的同一文件 */
+    @Synchronized
+    fun lookup(path: String, fileName: String, sizeBytes: Long): Long? {
+        resolve(path)?.let { return it.musicId }
+        val fallback = fallbackKey(fileName, sizeBytes) ?: return null
+        return resolve(fallback)?.musicId
+    }
+
+    /** 登记一条映射；musicId <= 0 时忽略，避免把未解出 163 key 的文件写成 0 */
+    @Synchronized
+    fun put(
+        path: String,
+        musicId: Long,
+        sizeBytes: Long = 0L,
+        fileName: String = "",
+        title: String = "",
+        artist: String = "",
+        durationMs: Long = 0L,
+    ) {
+        if (musicId <= 0L || path.isBlank()) return
+        val primary = pathKey(path)
+        val keys = ArrayList<String>(2).apply {
+            add(primary)
+            fallbackKey(fileName, sizeBytes)?.let(::add)
+        }
+        val entry = Entry(normalizePath(path), musicId, sizeBytes, title, artist, durationMs, keys, System.currentTimeMillis())
+        entries[primary] = entry
+        for (key in keys) if (key != primary) aliases[key] = primary
+        byId[musicId] = entry
+        Fingerprints.key(title, artist, durationMs)?.let { byFingerprint[it] = entry }
+        dirty = true
+        if (++pendingWrites >= 64) save()
+    }
+
+    /** 清空内存与磁盘索引 */
+    @Synchronized
+    fun clear() {
+        entries.clear()
+        aliases.clear()
+        byId.clear()
+        byFingerprint.clear()
+        signature = ""
+        dirty = false
+        pendingWrites = 0
+        runCatching { file.delete() }
+    }
+
+    /** musicId → 本地播放 uri，未命中为 null */
+    @Synchronized
+    fun pathOf(musicId: Long): String? = byId[musicId]?.path
+
+    /** 标题 + 歌手 + 时长指纹 → 本地播放 uri，秒级 ±3 容差 */
+    @Synchronized
+    fun findByFingerprint(title: String, artist: String, durationMs: Long): String? {
+        for (delta in 0L..3L) {
+            for (sign in longArrayOf(1L, -1L)) {
+                val key = Fingerprints.key(title, artist, durationMs + sign * delta * 1000L) ?: continue
+                byFingerprint[key]?.let { return it.path }
+            }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun setSignature(value: String) {
+        if (signature == value) return
+        signature = value
+        dirty = true
+    }
+
+    /** 累积写入落盘，扫描结束与进程内批次写入都调用它 */
+    @Synchronized
+    fun save() {
+        if (!dirty) return
+        runCatching {
+            val root = JSONObject()
+                .put("version", VERSION)
+                .put("signature", signature)
+                .put("updatedAt", System.currentTimeMillis())
+            val rows = JSONObject()
+            for ((key, entry) in entries) {
+                rows.put(key, JSONObject()
+                    .put("path", entry.path)
+                    .put("musicId", entry.musicId)
+                    .put("size", entry.sizeBytes)
+                    .put("title", entry.title)
+                    .put("artist", entry.artist)
+                    .put("durationMs", entry.durationMs)
+                    .put("keys", JSONArray(entry.keys))
+                    .put("updatedAt", entry.updatedAt))
+            }
+            root.put("entries", rows)
+            val temp = File(file.parentFile, file.name + ".tmp")
+            temp.writeText(root.toString())
+            if (!temp.renameTo(file)) {
+                file.delete()
+                temp.renameTo(file)
+            }
+            dirty = false
+            pendingWrites = 0
+        }.onFailure { dirty = true }
+    }
+
+    private fun load() {
+        if (!file.isFile) return
+        val root = JSONObject(file.readText())
+        if (root.optInt("version") != VERSION) return
+        signature = root.optString("signature")
+        val rows = root.optJSONObject("entries") ?: return
+        val iterator = rows.keys()
+        while (iterator.hasNext()) {
+            val key = iterator.next()
+            val row = rows.optJSONObject(key) ?: continue
+            val keys = row.optJSONArray("keys")?.let { array ->
+                ArrayList<String>(array.length()).apply { for (i in 0 until array.length()) add(array.optString(i)) }
+            } ?: listOf(key)
+            val entry = Entry(
+                path = row.optString("path"),
+                musicId = row.optLong("musicId"),
+                sizeBytes = row.optLong("size"),
+                title = row.optString("title"),
+                artist = row.optString("artist"),
+                durationMs = row.optLong("durationMs"),
+                keys = keys,
+                updatedAt = row.optLong("updatedAt"),
+            )
+            if (entry.path.isBlank()) continue
+            entries[key] = entry
+            for (alias in keys) if (alias != key) aliases[alias] = key
+            if (entry.musicId > 0L) byId[entry.musicId] = entry
+            Fingerprints.key(entry.title, entry.artist, entry.durationMs)?.let { byFingerprint[it] = entry }
+        }
+    }
+
+    private fun resolve(path: String): Entry? {
+        entries[pathKey(path)]?.let { return it }
+        aliases[pathKey(path)]?.let { primary -> entries[primary]?.let { return it } }
+        return if (path.startsWith("f:")) aliases[path]?.let { entries[it] } else null
+    }
+
+    private fun pathKey(path: String): String = "p:" + sha1(normalizePath(path)).take(16)
+
+    private fun fallbackKey(fileName: String, sizeBytes: Long): String? {
+        if (fileName.isBlank() || sizeBytes <= 0L) return null
+        return "f:" + fileName.lowercase(Locale.ROOT) + ":" + sizeBytes
+    }
+
+    companion object {
+        private const val VERSION = 1
+        private const val FILE_DIR = "local"
+        private const val FILE_NAME = "163key-index.json"
+        private const val TAG = "163 key(Don't modify):"
+        private val AES_KEY = "#14ljk_!\\]&0U<('".toByteArray(Charsets.UTF_8)
+        private val INSTANCE_LOCK = Any()
+        @Volatile private var instance: MusicIdIndex? = null
+
+        /** 进程内单例，首次访问时读盘 */
+        fun of(context: Context): MusicIdIndex {
+            instance?.let { return it }
+            synchronized(INSTANCE_LOCK) {
+                instance?.let { return it }
+                return MusicIdIndex(context).also { instance = it }
+            }
+        }
+
+        /**
+         * 从音频内嵌 163 key 解出 musicId
+         * @param context - 应用上下文
+         * @param uri - 音频地址
+         * @returns 网易歌曲 id，未内嵌或解不出为 null
+         */
+        fun readEmbeddedMusicId(context: Context, uri: Uri): Long? {
+            val token = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val buffer = ByteArray(512 * 1024)
+                    val read = stream.read(buffer)
+                    if (read <= 0) return@use null
+                    val text = String(buffer, 0, read, Charsets.ISO_8859_1)
+                    val index = text.indexOf(TAG)
+                    if (index < 0) return@use null
+                    text.substring(index + TAG.length)
+                        .takeWhile { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }
+                        .takeIf { it.isNotEmpty() }
+                }
+            }.getOrNull() ?: return null
+            return runCatching {
+                val raw = Base64.decode(token, Base64.DEFAULT)
+                if (raw.isEmpty() || raw.size % 16 != 0) return@runCatching null
+                val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(AES_KEY, "AES"))
+                val plain = String(cipher.doFinal(raw), Charsets.UTF_8)
+                if (!plain.startsWith("music:")) return@runCatching null
+                Regex("\"musicId\"\\s*:\\s*(\\d+)").find(plain)?.groupValues?.get(1)?.toLongOrNull()
+            }.getOrNull()
+        }
+
+        internal fun normalizePath(path: String): String =
+            path.substringBefore('?').replace('\\', '/').trim().trimEnd('/').lowercase(Locale.ROOT)
+
+        internal fun sha1(value: String): String {
+            val digest = MessageDigest.getInstance("SHA-1").digest(value.toByteArray(Charsets.UTF_8))
+            val out = StringBuilder(digest.size * 2)
+            for (byte in digest) out.append(String.format(Locale.ROOT, "%02x", byte))
+            return out.toString()
+        }
+    }
+}
+
+/** 云端曲目对回本地文件的指纹规则，与 SPlayer 的 163 指纹索引一致 */
+internal object Fingerprints {
+    private val BRACKETS = Regex("[(（\\[【].*?[)）\\]】]")
+    private val FEAT = Regex("(?i)\\bfeat\\.?\\b.*$")
+    private val FT = Regex("(?i)\\bft\\.?\\b.*$")
+    private val NOISE = Regex("[\\s\\p{Punct}]")
+
+    fun key(title: String, artist: String, durationMs: Long): String? {
+        if (title.isBlank()) return null
+        return "fp:" + normalize(title) + "|" + normalize(artist) + "|" + (durationMs / 1000L)
+    }
+
+    private fun normalize(value: String): String = value
+        .replace(BRACKETS, "")
+        .replace(FEAT, "")
+        .replace(FT, "")
+        .lowercase(Locale.ROOT)
+        .replace(NOISE, "")
+}

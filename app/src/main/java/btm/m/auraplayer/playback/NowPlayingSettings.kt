@@ -3,6 +3,8 @@ package btm.m.auraplayer.playback
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import btm.m.auraplayer.lyrics.LyricFormat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -148,6 +150,10 @@ data class NowPlayingConfig(
     val bgLyricScalePercent: Float = LYRIC_SCALE_DEFAULT_PERCENT,
     val statusBarHideMode: StatusBarHideMode = StatusBarHideMode.NEVER,
     val lyricCopyMode: LyricCopyMode = LyricCopyMode.ASK_EVERY_TIME,
+    /** 在线歌词格式优先级（LyricFormat 名，靠前优先）：自动升级与多源选源都按它裁决 */
+    val lyricFormatPriority: List<String> = LyricFormat.DEFAULT_PRIORITY.map { it.name },
+    /** 当前歌词缺逐字/翻译时，自动换用分数更高的源 */
+    val lyricAutoUpgrade: Boolean = true,
     val colorThemes: Map<PlayerTheme, PlayerColorTheme> = emptyMap(),
     /** 播放页双页横滑：第 0 页封面、第 1 页歌词；false 回退到原合并层 */
     val pagerUi: Boolean = true,
@@ -197,6 +203,7 @@ class NowPlayingSettings(context: Context) {
                 spatialCoverSensitivity = clampParallaxSensitivity(it.spatialCoverSensitivity),
                 mainLyricScalePercent = clampLyricScalePercent(it.mainLyricScalePercent),
                 bgLyricScalePercent = clampLyricScalePercent(it.bgLyricScalePercent),
+                lyricFormatPriority = LyricFormat.priorityNames(it.lyricFormatPriority),
             )
         }
         mutable.value = next
@@ -252,6 +259,8 @@ internal object NowPlayingCodec {
         put("bgLyricScalePercent", c.bgLyricScalePercent.toDouble())
         put("statusBarHideMode", c.statusBarHideMode.name)
         put("lyricCopyMode", c.lyricCopyMode.name)
+        put("lyricFormatPriority", JSONArray(LyricFormat.priorityNames(c.lyricFormatPriority)))
+        put("lyricAutoUpgrade", c.lyricAutoUpgrade)
         put("pagerUi", c.pagerUi)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
@@ -337,6 +346,12 @@ internal object NowPlayingCodec {
                 ?: defaults.statusBarHideMode,
             lyricCopyMode = LyricCopyMode.entries.firstOrNull { it.name == j.optString("lyricCopyMode") }
                 ?: defaults.lyricCopyMode,
+            lyricFormatPriority = LyricFormat.priorityNames(
+                j.optJSONArray("lyricFormatPriority")?.let { array ->
+                    (0 until array.length()).mapNotNull { i -> array.optString(i).takeIf { it.isNotBlank() } }
+                },
+            ),
+            lyricAutoUpgrade = j.optBoolean("lyricAutoUpgrade", defaults.lyricAutoUpgrade),
             pagerUi = j.optBoolean("pagerUi", defaults.pagerUi),
         )
     }.getOrDefault(NowPlayingConfig())

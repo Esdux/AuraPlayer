@@ -22,6 +22,10 @@ import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.data.creditedArtists
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
+import btm.m.auraplayer.lyrics.ManualLyricMatchSheet
+import btm.m.auraplayer.lyrics.ManualLyricOverride
+import btm.m.auraplayer.lyrics.ManualLyricOverrideStore
+import btm.m.auraplayer.lyrics.ManualLyricSource
 import btm.m.auraplayer.playback.*
 import btm.m.auraplayer.ui.*
 import top.yukonga.miuix.kmp.basic.*
@@ -29,6 +33,8 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
@@ -45,9 +51,16 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
     val levels = model.qualityDetails.ifEmpty { streamQuality(model.streamInfo)?.let(::listOf).orEmpty() }
     var artists by remember(song.key) { mutableStateOf(song.creditedArtists()) }
     var audioInfoOpen by remember(song.key) { mutableStateOf(false) }
+    var lyricMatchOpen by remember(song.key) { mutableStateOf(false) }
+    var lyricOverride by remember(song.key) { mutableStateOf<ManualLyricOverride?>(null) }
+    val lyricAppContext = LocalContext.current.applicationContext
+    val lyricOverrides = remember { ManualLyricOverrideStore.of(lyricAppContext) }
     LaunchedEffect(show, song.key) { if (show) artists = model.resolveSongArtists(song) }
+    LaunchedEffect(show, song.key) {
+        if (show) lyricOverride = withContext(Dispatchers.IO) { lyricOverrides.get(song.key) }
+    }
     LaunchedEffect(show, song.key) { if (show && song.cloud) model.refreshQualities() }
-    LaunchedEffect(show) { onBusy(show); if (!show) audioInfoOpen = false }
+    LaunchedEffect(show) { onBusy(show); if (!show) { audioInfoOpen = false; lyricMatchOpen = false } }
     DisposableEffect(Unit) { onDispose { onBusy(false) } }
     val foreground = sheetForeground()
     val titleColors = BasicComponentColors(foreground, foreground.copy(alpha = .35f))
@@ -191,6 +204,17 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                     DropdownEntry(speeds.map { speed -> DropdownItem(speedText(speed), selected = speed == model.playbackSpeed, onClick = { model.changePlaybackSpeed(speed) }) }),
                     expressive = effectiveExpressive, position = SheetItemPosition.BOTTOM)
             }
+            divider()
+            Column(group1Modifier, verticalArrangement = Arrangement.spacedBy(if (effectiveExpressive != null) 2.dp else 0.dp)) {
+                action(
+                    MiuixIcons.Regular.Search,
+                    tr("manual_lyric_match", "手动匹配歌词"),
+                    lyricOverride?.let { entry ->
+                        ManualLyricSource.of(entry.source).label + " · " + entry.title
+                    } ?: tr("manual_lyric_match_summary", "自动检索"),
+                    position = SheetItemPosition.SINGLE,
+                ) { lyricMatchOpen = true }
+            }
         }
     }
     if (!song.cloud) {
@@ -200,6 +224,15 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
             playingFormat = model.audioFormat.takeIf { model.current?.key == song.key },
             onDismissRequest = { audioInfoOpen = false },
         )
+    }
+    ManualLyricMatchSheet(
+        song = song,
+        show = lyricMatchOpen,
+        onDismiss = { lyricMatchOpen = false },
+    ) {
+        lyricMatchOpen = false
+        // 复用现有的「失效 + 重载」路径：手动指定的歌词立刻替换自动匹配的结果。
+        model.notifyLlmTranslationCacheChanged(song.key)
     }
 
 }

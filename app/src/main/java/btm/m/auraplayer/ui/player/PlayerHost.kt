@@ -152,8 +152,15 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     val expansion = remember { Animatable(if (open) 1f else 0f) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
+    // 旧层大封面的显隐判据：只由 PlayerPagerUi 内 pager.targetPage 回写。
+    // 不用 lyricsOpen（按钮 toggle 驱动，滑页后不翻转），也不用 m.p（pagerUi 下无驱动源）。
+    var pagerLyricPage by remember { mutableStateOf(false) }
+    // Pager 的连续滑动进度：驱动 lyricProgress，让封面/背景跟手插值
+    var pagerProgress by remember { mutableFloatStateOf(0f) }
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
+    // Pager 滑动进度跟手写进 lyricProgress（封面/背景随之插值）
+    LaunchedEffect(pagerProgress) { lyricProgress.snapTo(pagerProgress.coerceIn(0f, 1f)) }
     val queueBlend = remember { Animatable(if (queueOpen) 1f else 0f) }
     var gesturing by remember { mutableStateOf(false) }
     var playerSwipeGesturing by remember { mutableStateOf(false) }
@@ -524,6 +531,10 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         coverPalette = coverPalette,
                         expressive = activeExpressive,
                         oneUi = activeOneUi,
+                        pagerLyricPage = pagerLyricPage,
+                        onLyricPageChange = { pagerLyricPage = it },
+                        pagerProgress = pagerProgress,
+                        onPagerProgress = { pagerProgress = it },
                         onLyricMenuExpanded = { lyricMenuOpen = it },
                         miuixBackdrop = miuixBackdrop, onMore = onMoreActions,
                         spatialCoverRequested = spatialCoverRequested,
@@ -666,7 +677,11 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                        prepareStage: Boolean = false,
                        onQueue: () -> Unit, openSharePage: (Int, Rect?, Rect?) -> Unit,
                        expressive: PlayerExpressiveColors? = null,
-                       oneUi: PlayerOneUiColors? = null) {
+                       oneUi: PlayerOneUiColors? = null,
+                       pagerLyricPage: Boolean = false,
+                       onLyricPageChange: (Boolean) -> Unit = {},
+                       pagerProgress: Float = 0f,
+                       onPagerProgress: (Float) -> Unit = {}) {
     val song = model.current ?: return
     val context = LocalContext.current
     val activity = context as? android.app.Activity
@@ -794,9 +809,11 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
-            // 不依赖页状态：旧层封面始终绘制，歌词页会自然缩到顶栏小封面位置，
-            // 切回封面页也能立刻恢复大图（之前用 lyricsOpen 门控导致封面永久消失）
-            showCover = true,
+            // 判据 = pager 实际页：歌词页不画旧层大封面（否则大图压在歌词上方），
+            // 切回封面页由 pager 回写 false 即刻恢复；队列打开时同样隐藏。
+            // 跟手后封面尺寸由 lyricProgress 插值到歌词页小卡，歌词页不再需要整块隐藏；
+            // 队列打开时仍隐藏，避免列表背后有大图
+            showCover = !queueOpen,
         )
 
         if (m.coverflowActive && (stageVisible || prepareStage)) {
@@ -846,6 +863,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                     onLyrics = onLyrics,
                     onQueue = onQueue,
                     onMore = onMore,
+                    onLyricPageChange = onLyricPageChange,
+                    onPagerProgress = onPagerProgress,
                 )
             } else {
                 FullPlayerChromeAndLyricsLayer(
@@ -3895,6 +3914,9 @@ private fun PlayerPagerUi(
     onLyrics: () -> Unit,
     onQueue: () -> Unit,
     onMore: () -> Unit,
+    onLyricPageChange: (Boolean) -> Unit = {},
+    /** 连续滑动进度（0 封面 / 1 歌词），每帧上报用于跟手 */
+    onPagerProgress: (Float) -> Unit = {},
 ) {
     // 始终从封面页进入；之前按 lyricsOpen 决定初始页会让播放页直接停在歌词页
     val pager = rememberPagerState(initialPage = 0) { 2 }
@@ -3910,6 +3932,14 @@ private fun PlayerPagerUi(
     val onLyricPage by remember { derivedStateOf { pager.currentPage == 1 } }
     LaunchedEffect(onLyricPage) {
         if (onLyricPage != lyricsOpen) onLyrics()
+    }
+    // 封面显隐判据：targetPage 在拖动/滚动一开始就切到目标页，比 settledPage 更即时，
+    // 拖回封面页时封面立即恢复；离开播放页时复位，避免下次进入残留隐藏状态。
+    val pagerTargetLyric by remember { derivedStateOf { pager.targetPage == 1 } }
+    LaunchedEffect(pagerTargetLyric) { onLyricPageChange(pagerTargetLyric) }
+    DisposableEffect(Unit) { onDispose { onLyricPageChange(false) } }
+    SideEffect {
+        onPagerProgress((pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f))
     }
     Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
@@ -3967,8 +3997,8 @@ private fun PlayerPagerUi(
                 onToggleFullscreen = {},
                 modifier = Modifier.fillMaxSize(),
                 ink = m.lyricInk,
-                // 旧层封面在歌词页尚未缩成小卡，用半透明底把它压下去，避免遮挡歌词
-                scrim = Color.Black.copy(alpha = .55f),
+                // 背景由播放器统一绘制，歌词页不再自涂底色
+                scrim = Color.Transparent,
                 anchorFraction = appearance.lyricAnchor,
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
@@ -3980,14 +4010,13 @@ private fun PlayerPagerUi(
         }
     }
 
-    // 队列面板：覆盖在封面范围内（不是全屏），打开时封面让位
+    // 队列面板：固定在播放页中部（顶栏下方 → 进度条上方 - 8dp），横向两侧各留 m.margin；
+    // 不覆盖进度条与底部控制条。打开队列时旧层大封面由 showCover 隐藏，只留面板。
     if (queueOpen) {
-        val queueW = m.w - 2 * m.margin
-        val queueH = m.h * .56f
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(queueW).height(queueH).padding(12.dp)) {
-                PlayerQueue(model = model, backdrop = backdrop, modifier = Modifier.fillMaxSize())
-            }
+        val bandTop = playerQueueBandTop(m.effectiveStatus, m.smallY, m.small)
+        val bandBottom = playerQueueBandBottom(m.seekY, m.h, m.effectiveBottomInset)
+        PlayerQueueBandFrame(top = bandTop, bottom = bandBottom, sideMargin = m.margin) {
+            PlayerQueue(model = model, backdrop = backdrop, modifier = Modifier.fillMaxSize())
         }
     }
     }

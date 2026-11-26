@@ -763,7 +763,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         qualityOverride: btm.m.auraplayer.playback.StreamQuality? = null,
     ): MediaItem {
         val targetQuality = qualityOverride ?: if (song.isQq) qqQuality else neteaseQuality
-        val uri = if (song.cloud) {
+        // 本地优先：本地库命中（网易 id 或标题+歌手+时长指纹）时直接播本地文件，mediaId 仍保持 cloud:* 以复用云端歌词与封面
+        val uri = btm.m.auraplayer.local.LocalPlaybackSource.localUri(getApplication<Application>(), song) ?: if (song.cloud) {
             val base = android.net.Uri.parse(song.uri)
             base.buildUpon().clearQuery().apply {
                 for (name in base.queryParameterNames) {

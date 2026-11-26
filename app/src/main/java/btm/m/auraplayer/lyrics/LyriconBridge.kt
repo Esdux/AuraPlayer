@@ -62,6 +62,9 @@ object LyriconBridge {
                             text = line.text,
                             translation = line.translation,
                             roma = line.roma,
+                            // 逐字轴：sylStart/sylEnd 是每个词的毫秒区间，
+                            // charEnd 是累计字符位置（渲染层按它切行文本）
+                            words = line.words(),
                         )
                     },
                 ),
@@ -85,6 +88,29 @@ object LyriconBridge {
         if (lastPlaying == isPlaying) return
         lastPlaying = isPlaying
         runCatching { provider?.player?.setPlaybackState(isPlaying) }
+    }
+
+    /** 把三组平行数组还原成词幕需要的逐字文本轴；任一缺失就退回行级 */
+    private fun LyricLine.words(): List<io.github.proify.lyricon.lyric.model.LyricWord>? {
+        val starts = sylStart ?: return null
+        val ends = sylEnd ?: return null
+        val chars = charEnd ?: return null
+        if (starts.isEmpty() || starts.size != ends.size || starts.size != chars.size) return null
+        val out = ArrayList<io.github.proify.lyricon.lyric.model.LyricWord>(starts.size)
+        for (k in starts.indices) {
+            val from = if (k == 0) 0 else chars[k - 1]
+            val to = chars[k]
+            if (to <= from || to > text.length) return null
+            out.add(
+                io.github.proify.lyricon.lyric.model.LyricWord(
+                    begin = starts[k].toLong(),
+                    end = ends[k].toLong(),
+                    text = text.substring(from, to),
+                ),
+            )
+        }
+        // 逐字拼起来必须与行文本一致，否则词幕的高亮会错位
+        return out.takeIf { it.joinToString("") { w -> w.text ?: "" } == text }
     }
 
     fun displays(translation: Boolean, roma: Boolean) {

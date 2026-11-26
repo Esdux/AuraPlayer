@@ -1,0 +1,287 @@
+package btm.m.auraplayer.local
+
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.netease
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** 一条本地曲目；musicId 为内嵌 163 key 解出的网易 id，0 表示无 */
+data class LocalTrack(
+    val uri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val sizeBytes: Long,
+    val modified: Long,
+    val fileName: String,
+    val relativePath: String,
+    val musicId: Long = 0L,
+)
+
+/**
+ * MediaStore 全量扫描 + 签名比对 + JSON 缓存的本地曲库
+ *
+ * 扫描条件与 SPlayer 一致：IS_MUSIC != 0 AND SIZE > 0，排除已删文件的 0 字节残留条目
+ * 去重键与 SPlayer 一致：title|artist|duration(秒)，保留 DATE_MODIFIED 最新的一份
+ * 签名 = 过滤后条目数 + 最大 DATE_MODIFIED，签名不变则直接复用缓存
+ * 所有入口失败静默，返回上一次的缓存
+ */
+object LocalLibrary {
+
+    private const val CACHE_DIR = "local"
+    private const val CACHE_NAME = "local-library.json"
+    private const val VERSION = 1
+    private val SELECTION =
+        MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.SIZE + " > 0"
+
+    @Volatile private var tracks: List<LocalTrack> = emptyList()
+    @Volatile private var loadedSignature: String = ""
+    @Volatile private var indexRef: MusicIdIndex? = null
+    private val warming = AtomicBoolean(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 当前缓存快照，未加载时为空 */
+    fun current(): List<LocalTrack> = tracks
+
+    /** 首次播放触发后台扫描；已加载或已在扫时直接返回，不阻塞调用线程 */
+    fun warmUp(context: Context) {
+        if (tracks.isNotEmpty() || !warming.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        scope.launch {
+            runCatching { ensure(app) }
+            warming.set(false)
+        }
+    }
+
+    /** 同步确保已加载：缓存签名匹配则读盘，否则重扫；仅在 IO 线程调用 */
+    fun ensure(context: Context): List<LocalTrack> {
+        val app = context.applicationContext
+        val index = MusicIdIndex.of(app)
+        indexRef = index
+        val sig = signature(app)
+        if (tracks.isNotEmpty() && sig == loadedSignature) return tracks
+        val cached = readCache(app)
+        if (cached != null && cached.second == sig) {
+            tracks = cached.first
+            loadedSignature = sig
+            if (index.signature != sig) { index.setSignature(sig); index.save() }
+            return tracks
+        }
+        return rescan(app)
+    }
+
+    /** 强制重扫并写缓存，失败时返回旧缓存 */
+    fun rescan(context: Context): List<LocalTrack> {
+        val app = context.applicationContext
+        val index = MusicIdIndex.of(app)
+        indexRef = index
+        val scanned = runCatching { query(app, index) }.getOrDefault(emptyList())
+        if (scanned.isEmpty() && tracks.isNotEmpty()) return tracks
+        val sig = signature(app)
+        if (runCatching { writeCache(app, scanned, sig) }.isSuccess) {
+            tracks = scanned
+            loadedSignature = sig
+            index.setSignature(sig)
+            index.save()
+        }
+        return tracks
+    }
+
+    /** musicId → 本地 uri */
+    fun uriForMusicId(musicId: Long): String? =
+        if (musicId <= 0L) null else indexRef?.pathOf(musicId)
+
+    /** 标题 + 歌手 + 时长 → 本地 uri */
+    fun uriForFingerprint(title: String, artist: String, durationMs: Long): String? =
+        indexRef?.findByFingerprint(title, artist, durationMs)
+
+    /** 过滤后的条目数与最大修改时间，签名变化说明曲库有增删改 */
+    fun signature(context: Context): String {
+        var count = 0
+        var maxModified = 0L
+        runCatching {
+            context.applicationContext.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATE_MODIFIED),
+                SELECTION,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    count++
+                    val modified = cursor.getLong(1)
+                    if (modified > maxModified) maxModified = modified
+                }
+            }
+        }
+        return count.toString() + ":" + maxModified
+    }
+
+    private fun query(context: Context, index: MusicIdIndex): List<LocalTrack> {
+        val columns = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATE_MODIFIED,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.VOLUME_NAME,
+        )
+        val dedup = LinkedHashMap<String, LocalTrack>()
+        context.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            columns,
+            SELECTION,
+            null,
+            MediaStore.Audio.Media.TITLE + " ASC",
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            val modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val relativeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+            val volumeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.VOLUME_NAME)
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(idCol)
+                val title = cursor.getString(titleCol) ?: cursor.getString(nameCol) ?: "未知曲目"
+                val artist = cursor.getString(artistCol) ?: "未知歌手"
+                val duration = cursor.getLong(durationCol)
+                val size = cursor.getLong(sizeCol)
+                if (size <= 0L) continue
+                val modified = cursor.getLong(modifiedCol)
+                val fileName = cursor.getString(nameCol).orEmpty()
+                val volume = cursor.getString(volumeCol) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
+                val uri = ContentUris.withAppendedId(
+                    MediaStore.Audio.Media.getContentUri(volume),
+                    id,
+                ).toString()
+                val musicId = index.lookup(uri, fileName, size)
+                    ?: MusicIdIndex.readEmbeddedMusicId(context, Uri.parse(uri))
+                    ?: 0L
+                if (musicId > 0L) {
+                    index.put(
+                        path = uri,
+                        musicId = musicId,
+                        sizeBytes = size,
+                        fileName = fileName,
+                        title = title,
+                        artist = artist,
+                        durationMs = duration,
+                    )
+                }
+                val track = LocalTrack(
+                    uri = uri,
+                    title = title,
+                    artist = artist,
+                    album = cursor.getString(albumCol).orEmpty(),
+                    durationMs = duration,
+                    sizeBytes = size,
+                    modified = modified,
+                    fileName = fileName,
+                    relativePath = cursor.getString(relativeCol).orEmpty(),
+                    musicId = musicId,
+                )
+                val key = track.title.trim().lowercase(Locale.ROOT) + "|" +
+                    track.artist.trim().lowercase(Locale.ROOT) + "|" + (track.durationMs / 1000L)
+                val existing = dedup[key]
+                if (existing == null || track.modified > existing.modified ||
+                    (track.modified == existing.modified && track.sizeBytes > existing.sizeBytes)
+                ) dedup[key] = track
+            }
+        }
+        return dedup.values.toList()
+    }
+
+    private fun readCache(context: Context): Pair<List<LocalTrack>, String>? = runCatching {
+        val file = cacheFile(context)
+        if (!file.isFile) return null
+        val root = JSONObject(file.readText())
+        if (root.optInt("version") != VERSION) return null
+        val rows = root.optJSONArray("tracks") ?: JSONArray()
+        val list = ArrayList<LocalTrack>(rows.length())
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: continue
+            if (row.optString("uri").isBlank()) continue
+            list += LocalTrack(
+                uri = row.optString("uri"),
+                title = row.optString("title"),
+                artist = row.optString("artist"),
+                album = row.optString("album"),
+                durationMs = row.optLong("durationMs"),
+                sizeBytes = row.optLong("size"),
+                modified = row.optLong("modified"),
+                fileName = row.optString("fileName"),
+                relativePath = row.optString("relativePath"),
+                musicId = row.optLong("musicId"),
+            )
+        }
+        list to root.optString("signature")
+    }.getOrNull()
+
+    private fun writeCache(context: Context, songs: List<LocalTrack>, sig: String) {
+        val root = JSONObject()
+            .put("version", VERSION)
+            .put("signature", sig)
+            .put("scannedAt", System.currentTimeMillis())
+        val rows = JSONArray()
+        for (song in songs) {
+            rows.put(JSONObject()
+                .put("uri", song.uri)
+                .put("title", song.title)
+                .put("artist", song.artist)
+                .put("album", song.album)
+                .put("durationMs", song.durationMs)
+                .put("size", song.sizeBytes)
+                .put("modified", song.modified)
+                .put("fileName", song.fileName)
+                .put("relativePath", song.relativePath)
+                .put("musicId", song.musicId))
+        }
+        root.put("tracks", rows)
+        val file = cacheFile(context)
+        file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
+        val temp = File(file.parentFile, file.name + ".tmp")
+        temp.writeText(root.toString())
+        if (!temp.renameTo(file)) {
+            file.delete()
+            temp.renameTo(file)
+        }
+    }
+
+    private fun cacheFile(context: Context): File =
+        File(File(context.applicationContext.filesDir, CACHE_DIR).apply { if (!isDirectory) mkdirs() }, CACHE_NAME)
+}
+
+/**
+ * 播放优先级判定：云端曲目在本地存在时返回本地 uri，否则 null 让上层继续走云端代理
+ * 只读内存索引，绝不在播放线程做 IO；首次调用会触发一次后台扫描
+ */
+object LocalPlaybackSource {
+    fun localUri(context: Context, song: Song): String? {
+        if (!song.cloud || song.uri.isBlank()) return null
+        LocalLibrary.warmUp(context)
+        if (LocalLibrary.current().isEmpty()) return null
+        val byId = if (song.netease) LocalLibrary.uriForMusicId(song.id) else null
+        if (byId != null) return byId
+        return LocalLibrary.uriForFingerprint(song.title, song.artist, song.duration)
+    }
+}
