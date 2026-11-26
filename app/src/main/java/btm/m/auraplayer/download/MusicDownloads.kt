@@ -165,6 +165,24 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
                 AudioFileTools.writeTags(audio, tagged, cover)
             }
             val title = "${audio.tags.artist} - ${audio.tags.title}".replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").take(150)
+            val fileName = "$title.${audio.codec}"
+            val treeUri = (context as? btm.m.auraplayer.AuraApplication)
+                ?.nowPlaying?.state?.value?.downloadTreeUri.orEmpty()
+            // SAF 优先：用户选过目录就直接写进去（不再走 MediaStore 的固定相对路径）
+            if (treeUri.isNotBlank()) {
+                val tree = androidx.documentfile.provider.DocumentFile
+                    .fromTreeUri(context, android.net.Uri.parse(treeUri)) ?: error("SAF_TREE_INVALID")
+                val target = tree.createFile(
+                    if (audio.codec == "flac") "audio/flac" else "audio/mpeg",
+                    fileName,
+                ) ?: error("SAF_CREATE_FAILED")
+                context.contentResolver.openOutputStream(target.uri, "w")!!.use { output ->
+                    tagged.inputStream().use { it.copyTo(output) }
+                }
+                MusicDownloads.markDownloaded(context, info, target.uri.toString())
+                notify(context, id, info.optString("title"), tr("download_complete", "下载完成"), target.uri, null)
+                return@withContext Result.success()
+            }
             val values = ContentValues().apply {
                 put(MediaStore.Audio.Media.DISPLAY_NAME, "$title.${audio.codec}")
                 put(MediaStore.Audio.Media.MIME_TYPE, if (audio.codec == "flac") "audio/flac" else "audio/mpeg")

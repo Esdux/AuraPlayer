@@ -7,7 +7,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraApplication
@@ -25,6 +30,19 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
     val context = LocalContext.current
     val store = (context.applicationContext as AuraApplication).nowPlaying
     val state by store.state.collectAsState()
+    // SAF 目录选择：拿到 tree URI 后持久化读写权限，Worker 靠它写文件
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            store.update { it.copy(downloadTreeUri = uri.toString()) }
+        }
+    }
     val transition = updateTransition(state.hasBlurControl, label = "player-blur-setting")
     val blur by transition.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     val immersion = updateTransition(state.immersiveLyrics, label = "player-immersive-setting")
@@ -234,6 +252,25 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     selectedIndex = downloadFolderOptions.indexOf(state.downloadFolder).coerceAtLeast(0),
                     backdrop = LocalToolbarBackdrop.current,
                 ) { index -> store.update { it.copy(downloadFolder = downloadFolderOptions[index]) } }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("player_download_tree", "自定义目录（SAF）"), fontSize = 15.sp)
+                        Text(
+                            state.downloadTreeUri.ifBlank { "未选择，使用上方的相对路径" },
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    GlassDialogButton(onClick = { folderPicker.launch(null) }) { Text("选择") }
+                    if (state.downloadTreeUri.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        GlassDialogButton(onClick = { store.update { it.copy(downloadTreeUri = "") } }) { Text("清除") }
+                    }
+                }
                 SliderPreference(
                     tr("player_lyric_anchor", "当前行在歌词区域的位置"),
                     state.lyricAnchor,
