@@ -313,7 +313,6 @@ object QqLyricSource {
                 "User-Agent", "QQMusic 14090008(android 15)",
                 "Referer", "https://y.qq.com",
                 "Content-Type", "application/json",
-                "Accept-Encoding", "gzip",
             )
         }.getOrNull() ?: return 0L
         val text = reply.text() ?: return 0L
@@ -399,7 +398,6 @@ object QqLyricSource {
             "User-Agent", "QQMusic 14090008(android 15)",
             "Referer", "https://y.qq.com",
             "Content-Type", "application/json",
-            "Accept-Encoding", "gzip",
         )
         val text = reply.text() ?: return null
         val data = runCatching {
