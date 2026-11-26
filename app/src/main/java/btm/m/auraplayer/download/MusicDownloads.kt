@@ -50,6 +50,11 @@ object MusicDownloads {
         }.toString()).commit())
     }
 
+    /** 任务完成/已写入后清掉待处理记录，否则 Worker 每次被调度都会重新处理一遍 */
+    internal fun discard(context: Context, id: Long) {
+        runCatching { prefs(context).edit().remove("$id").apply() }
+    }
+
     internal fun markDownloaded(context: Context, info: JSONObject, publishedUri: String) {
         markDownloaded(context, Song(info.getLong("id"), info.optString("title"), info.optString("artist"), info.optString("album"),
             info.optLong("albumId"), info.optLong("artistId"), info.optLong("duration"), publishedUri, info.optString("artwork"),
@@ -170,6 +175,18 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
                 ?.nowPlaying?.state?.value?.downloadTreeUri.orEmpty()
             // SAF 优先：用户选过目录就直接写进去（不再走 MediaStore 的固定相对路径）
             if (treeUri.isNotBlank()) {
+                // 幂等：这次下载已经写过 SAF 文件就直接收工，
+                // 否则 DownloadManager 广播 + 定时重试会把同一个任务反复写成多份
+                val already = info.optString("safUri").takeIf { it.isNotBlank() }
+                if (already != null) {
+                    val doc = androidx.documentfile.provider.DocumentFile
+                        .fromSingleUri(context, android.net.Uri.parse(already))
+                    if (doc != null && doc.exists()) {
+                        MusicDownloads.markDownloaded(context, info, already)
+                        MusicDownloads.discard(context, id)
+                        return@withContext Result.success()
+                    }
+                }
                 val tree = androidx.documentfile.provider.DocumentFile
                     .fromTreeUri(context, android.net.Uri.parse(treeUri)) ?: error("SAF_TREE_INVALID")
                 val target = tree.createFile(
@@ -179,7 +196,11 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
                 context.contentResolver.openOutputStream(target.uri, "w")!!.use { output ->
                     tagged.inputStream().use { it.copyTo(output) }
                 }
+                // 记下已写位置并清任务记录：下次调度走上面的幂等分支，不会再新建文件
+                info.put("safUri", target.uri.toString())
+                MusicDownloads.save(context, id, info)
                 MusicDownloads.markDownloaded(context, info, target.uri.toString())
+                MusicDownloads.discard(context, id)
                 notify(context, id, info.optString("title"), tr("download_complete", "下载完成"), target.uri, null)
                 return@withContext Result.success()
             }
@@ -204,6 +225,7 @@ class MusicDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
             context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             published = null // The completed library entry must survive later cleanup/notification failures.
             MusicDownloads.markDownloaded(context, info, uri.toString())
+            MusicDownloads.discard(context, id)
             notify(context, id, info.optString("title"), tr("download_complete", "下载完成，已保存到 Music/Aura Player"), uri,
                 if (audio.codec == "flac") "audio/flac" else "audio/mpeg")
             source.delete(); MusicDownloads.remove(context, id)
