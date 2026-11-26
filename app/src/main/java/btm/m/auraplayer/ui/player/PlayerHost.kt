@@ -2096,6 +2096,7 @@ private fun FullPlayerChromeAndLyricsLayer(
                             textScale = mainLyricScale,
                             horizontalPaddingDp = lyricHorizontalPadDp,
                             bgTextScale = bgLyricScale,
+                            lyricSmartWrap = appearance.lyricSmartWrap,
                         )
                         // 「对齐位置」与「全局歌词偏移」在这里生效
                         it.anchorFraction(appearance.lyricAnchor)
@@ -2230,11 +2231,11 @@ private fun FullPlayerMetadataAndActionsLayer(
         // 与封面同高对齐：文字块顶部对齐封面顶部，两行在 44dp 内自然居中，
         // 不再依赖 measuredTextHeight（两行实测高度不准会让整块偏上/偏下）
         val compactTextY = m.smallY + 3.dp
-        // 展开态：竖屏把标题/歌手放回进度条上方；横屏保持原有 titleY 不被牵连
+        // 展开态：标题/歌手紧贴封面下方（图二），横屏保持原有 titleY
         val expandedTextY = when {
             coverThemeDockLayout != null -> dockMetaY
             landscapeGeom != null -> m.titleY
-            else -> m.seekY - 76.dp
+            else -> m.coverY + m.coverSize + 18.dp
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
@@ -4017,6 +4018,7 @@ private fun PlayerPagerUi(
                 anchorFraction = appearance.lyricAnchor,
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
+                lyricSmartWrap = appearance.lyricSmartWrap,
                 // 只在歌词页推进歌词，封面页时暂停渲染
                 active = pager.settledPage == 1,
 

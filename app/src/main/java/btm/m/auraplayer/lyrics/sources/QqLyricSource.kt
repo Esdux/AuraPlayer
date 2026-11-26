@@ -259,7 +259,9 @@ object QqLyricSource {
         val payload = LyricSourceResult.of(
             source = SOURCE,
             text = hold.body,
-            formatHint = null,
+            // 从 QRC 解出来的就是 QRC：显式声明，避免被嗅探成 LRC 而影响格式优先级排序。
+            // 识别不出逐字行时 parse 会退化为行级，但格式仍如实报告为 QRC。
+            formatHint = "QRC",
             translation = hold.translation,
             roma = hold.roma,
         )

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,6 +104,7 @@ fun LyricScreen(
     offsetMs: Long = 0L,
     /** 歌词主题（沿用播放器设置） */
     lyricTheme: btm.m.auraplayer.playback.LyricTheme = btm.m.auraplayer.playback.LyricTheme.BLUR,
+    lyricSmartWrap: Boolean = true,
 ) {
     Box(modifier.fillMaxSize().background(scrim)) {
     Column(Modifier.fillMaxSize()) {
@@ -170,6 +172,7 @@ fun LyricScreen(
                             pronunciation = pronunciation,
                             textScale = textScale,
                             horizontalPaddingDp = horizontalPaddingDp,
+                            lyricSmartWrap = lyricSmartWrap,
                         )
                         it.anchorFraction(anchorFraction)
                         it.lyricOffset(offsetMs)
@@ -199,6 +202,7 @@ private fun LyricTopRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .zIndex(2f)
             .height(56.dp)
             .padding(start = 12.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

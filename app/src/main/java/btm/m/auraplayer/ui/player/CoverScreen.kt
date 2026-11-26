@@ -326,7 +326,8 @@ internal fun CoverScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(top = 2.dp, bottom = 4.dp)
-                    .height(46.dp),
+                    // 工具行高度对齐设计稿（图标仍 46dp，上下留出呼吸空间）
+                    .height(76.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -422,6 +423,8 @@ private fun IconCircleButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     isDark: Boolean = false,
+    /** 图标可视尺寸：与 GlyphButton 的 glyphSize 保持一致，四个工具键才等高 */
+    iconSize: androidx.compose.ui.unit.Dp = 21.dp,
 ) {
     // 无圆底：只保留图标与命中区域
     Box(
@@ -438,8 +441,8 @@ private fun IconCircleButton(
         Image(
             painter = painterResource(icon),
             contentDescription = null,
-            // 与其他工具按钮视觉等大（drawable 自带内边距，这里放大图标占比）
-            modifier = Modifier.size(buttonSize * .58f),
+            // 与其他工具按钮等高（drawable 自带内边距，这里放大到与 glyph 同级）
+            modifier = Modifier.size(iconSize),
             colorFilter = ColorFilter.tint(if (selected) tint else tint.copy(alpha = .90f)),
         )
     }
