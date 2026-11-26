@@ -229,6 +229,9 @@ internal fun CoverScreen(
 
             // 余量放在信息与进度之间：信息紧贴封面，进度与控制贴底
             Spacer(Modifier.weight(1f))
+            // 进度条 + 控制行整块下移 21px（≈7.3dp）：这里是 Column 流式布局，
+            // 位置由 weight 剩余空间决定，改 metrics.seekY 不会影响它们
+            Spacer(Modifier.height(7.3.dp))
 
             // 4. 进度条：复用播放器原本的 PlayerProgressSection（含发光/拖拽/无障碍）
             if (model != null && song != null && appearance != null && coverPalette != null && backdrop != null) {

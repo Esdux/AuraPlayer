@@ -2238,8 +2238,8 @@ private fun FullPlayerMetadataAndActionsLayer(
         val expandedTextY = when {
             coverThemeDockLayout != null -> dockMetaY
             landscapeGeom != null -> m.titleY
-            // 封面下方累计下移 170px（120 + 50，约 60dp + 17.4dp ≈ 77dp）
-            else -> m.coverY + m.coverSize + 77.dp
+            // 封面下方累计下移 200px（120 + 50 + 30 ≈ 77dp + 10.4dp ≈ 87dp）
+            else -> m.coverY + m.coverSize + 87.dp
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
     }
