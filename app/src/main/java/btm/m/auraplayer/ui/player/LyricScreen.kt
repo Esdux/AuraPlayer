@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -198,21 +199,17 @@ private fun LyricTopRow(
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 封面由播放器旧层绘制并连贯缩放到此处，这里只留同尺寸占位
-        if (false) {
-            Cover(
-                uri = artwork,
-                modifier = Modifier.size(44.dp),
-                radius = 10.dp,
-            )
-        } else {
+        // 封面由播放器旧层绘制（会插值到此处）；这里只留同尺寸占位
+        if (artwork.isBlank()) {
             Box(
                 Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
                     .background(ink.copy(alpha = .12f)),
             )
         }
         Column(
-            Modifier.weight(1f).padding(start = 10.dp, end = 6.dp),
+            // 歌名/歌手由播放器旧层绘制并带插值，这里只占位保持顶栏高度
+            Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)
+                .graphicsLayer { alpha = 0f },
             verticalArrangement = Arrangement.Center,
         ) {
             Text(

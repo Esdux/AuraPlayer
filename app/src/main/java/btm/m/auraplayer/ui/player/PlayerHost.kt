@@ -794,8 +794,9 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             motionVideoPath = motionVideoPath,
             motionVideoAllowed = motionVideoAllowed,
             model = model,
-            // 歌词页不画旧层封面；封面页/迷你条照常（连贯入场待 pager 状态提升后再启用）
-            showCover = !(appearance.pagerUi && lyricsOpen),
+            // 不依赖页状态：旧层封面始终绘制，歌词页会自然缩到顶栏小封面位置，
+            // 切回封面页也能立刻恢复大图（之前用 lyricsOpen 门控导致封面永久消失）
+            showCover = true,
         )
 
         if (m.coverflowActive && (stageVisible || prepareStage)) {
@@ -876,8 +877,9 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
         }
 
         // 新两页 UI 由 CoverScreen 自带标题/歌手/收藏/更多，旧信息层不再渲染，避免重复
-        // 展开态交给新 UI（旧层在歌词页会重复画标题）；折叠态仍用旧层显示迷你条信息
-        if (!appearance.pagerUi || m.e < .5f) FullPlayerMetadataAndActionsLayer(
+        // 标题/歌手始终由旧层绘制（带 mini → 播放页 → 歌词页小卡旁 的完整插值），
+        // 新 UI 里对应文字只做透明占位
+        FullPlayerMetadataAndActionsLayer(
             m = m,
             model = model,
             song = song,
@@ -3905,10 +3907,9 @@ private fun PlayerPagerUi(
     }
     // 单向：手滑落页 → 回写外部意图。distinctUntilChanged 保证同一页只回写一次，
     // 之前直接读 settledPage 会造成「回写 → 外部再驱滚动」的互相驱动，把页面锁死
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }
-            .distinctUntilChanged()
-            .collect { page -> if ((page == 1) != lyricsOpen) onLyrics() }
+    val onLyricPage by remember { derivedStateOf { pager.currentPage == 1 } }
+    LaunchedEffect(onLyricPage) {
+        if (onLyricPage != lyricsOpen) onLyrics()
     }
     Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
