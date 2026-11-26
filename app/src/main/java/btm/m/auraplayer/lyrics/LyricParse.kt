@@ -337,6 +337,12 @@ object LyricParse {
 
     @JvmStatic
     fun parse(body: String): List<LyricLine> {
+        // 先走多格式解析（QRC/KRC/YRC/TTML 有逐字与内嵌翻译），
+        // 识别不出来再回落到原来的 LRC 兼容链路
+        LyricFormats.parseAuto(body)?.let { doc ->
+            val lines = doc.toLyricLines(0)
+            if (lines.isNotEmpty()) return lines
+        }
         // lyrics-core throws on lyrics it cannot make sense of - EnhancedLrcParser's
         // rearrangeUncheckedLineTime trips SyncedLine's require() on NetEase 2057709543 (邓紫棋
         // Pasión). Uncaught on a worker thread that is the whole of SystemUI going down, once per
