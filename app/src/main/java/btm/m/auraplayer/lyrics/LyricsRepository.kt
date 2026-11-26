@@ -128,19 +128,19 @@ class LyricsRepository(
                 }
             }
             emit(resolved)
-            // 主歌词缺译文：从其他平台借一份译文按时间轴对齐补上（默认开启，失败静默）。
-            // 一次播放只借一次；结果写回 cache，后续每轮直接命中有译文的版本。
-            if (!mergeTried && CrossTranslation.needsTranslation(own)) {
-                mergeTried = true
-                val merged = CrossTranslation.merge(song, own, this@LyricsRepository)
-                if (merged !== own) {
-                    own = merged
-                    networkVersion = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
-                    val updated = snapshot()
-                    cache[song.key] = updated
-                    emit(updated)
-                }
-            }
+        }
+        // 主歌词定型后才补译文：缺译文才去其他平台借一份按时间轴对齐搬过来（默认开启，失败静默）。
+        // 一次播放只借一次；结果写回 cache，下一次直接命中有译文的版本。
+        suspend fun mergeTranslation() {
+            if (mergeTried) return
+            if (own.isEmpty() || !CrossTranslation.needsTranslation(own)) return
+            mergeTried = true
+            val merged = CrossTranslation.merge(song, own, this@LyricsRepository)
+            if (merged === own) return
+            own = merged
+            networkVersion = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
+            // 借到的译文跟着写盘，下次启动不必再问一遍；云端曲目才写（本地曲目没有磁盘缓存）。
+            publish(persistCloud = song.cloud)
         }
         if (own.isNotEmpty()) publish()
         if (fromCloudDiskCache) {
@@ -162,6 +162,7 @@ class LyricsRepository(
                     publish()
                 }
             }
+            mergeTranslation()
             return@flow
         }
         // Same race and 400ms database grace as LyricSource.race; rich ID sources do not
@@ -198,8 +199,11 @@ class LyricsRepository(
                     neteaseId = if (neteaseSong) song.id.toString() else null,
                     qqId = if (!neteaseSong && song.provider == "qq") song.id.toString() else null,
                 )?.let { pick ->
-                    primarySource = pick.result.source
-                    primaryScore = pick.score.total
+                    // 只有主歌词还没定型（首次在线取词）才认 Hub 的源名；磁盘缓存命中时保持 cache/local。
+                    if (own.isEmpty()) {
+                        primarySource = pick.result.source
+                        primaryScore = pick.score.total
+                    }
                     LyricParse.parse(pick.result.text, pick.payload.translation, pick.payload.roma)
                 }.orEmpty()
             }
@@ -316,6 +320,7 @@ class LyricsRepository(
                 }
             } finally { jobs.forEach { it.cancel() }; answers.close() }
         }
+        mergeTranslation()
         publish(persistCloud = own.isNotEmpty())
     }
 

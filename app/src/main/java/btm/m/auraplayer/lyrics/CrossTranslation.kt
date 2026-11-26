@@ -5,6 +5,7 @@ import android.util.Log
 import btm.m.auraplayer.data.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
@@ -83,29 +84,25 @@ object CrossTranslation {
         val main = repo.primaryLyricSource()
         return try {
             val borrowed = withTimeoutOrNull(SOURCE_BUDGET_MS) { borrow(song, primary, repo) }
-            when {
-                borrowed == null -> {
-                    Log.i(TAG, "primary=" + main + " translation=none hits=0/" + primary.size + " coverage=0%")
-                    primary
-                }
-                borrowed.hits * 100 < primary.size * MIN_COVERAGE_PERCENT -> {
-                    Log.i(
-                        TAG,
-                        "primary=" + main + " translation=" + borrowed.source + " hits=" + borrowed.hits +
-                            "/" + primary.size + " coverage=" + borrowed.coverage + "% dropped (<" +
-                            MIN_COVERAGE_PERCENT + "%)",
-                    )
-                    primary
-                }
-                else -> {
-                    Log.i(
-                        TAG,
-                        "primary=" + main + " translation=" + borrowed.source + " hits=" + borrowed.hits +
-                            "/" + primary.size + " coverage=" + borrowed.coverage + "% score=" + borrowed.score +
-                            " tolerance=±" + ALIGN_TOLERANCE_MS + "ms",
-                    )
-                    borrowed.lines
-                }
+            if (borrowed == null) {
+                Log.i(TAG, "primary=" + main + " translation=none hits=0/" + primary.size + " coverage=0%")
+                primary
+            } else if (borrowed.hits * 100 < primary.size * MIN_COVERAGE_PERCENT) {
+                Log.i(
+                    TAG,
+                    "primary=" + main + " translation=" + borrowed.source + " hits=" + borrowed.hits +
+                        "/" + primary.size + " coverage=" + borrowed.coverage + "% dropped (<" +
+                        MIN_COVERAGE_PERCENT + "%)",
+                )
+                primary
+            } else {
+                Log.i(
+                    TAG,
+                    "primary=" + main + " translation=" + borrowed.source + " hits=" + borrowed.hits +
+                        "/" + primary.size + " coverage=" + borrowed.coverage + "% score=" + borrowed.score +
+                        " tolerance=±" + ALIGN_TOLERANCE_MS + "ms",
+                )
+                borrowed.lines
             }
         } catch (e: CancellationException) {
             throw e
@@ -146,6 +143,8 @@ object CrossTranslation {
                 .distinctBy { it.source + ":" + it.id }
                 .sortedBy { LyricSourceHub.sourcePriority(it.source) }
             for (candidate in candidates) {
+                // 源层的 runCatching 会吞掉取消信号，超时后自己再看一次，别把整轮搜索跑完。
+                if (!isActive) return@withContext null
                 val payload = LyricSourceHub.fetchCandidate(
                     source = candidate.source,
                     id = candidate.id,
@@ -161,7 +160,7 @@ object CrossTranslation {
                 if (entries.isEmpty()) continue
                 // 这一份自己也得有足够多的译文行，否则正文对上了也没东西可借。
                 if (entries.size * 100 < other.size * MIN_COVERAGE_PERCENT) continue
-                val score = scoreOf(candidate.source, payload, other, song.durationMs)
+                val score = scoreOf(candidate.source, payload, other, song.duration)
                 // 「其他源得分高于主源」：主源整份没译文时（lacking）不论分数都借；
                 // 主源只缺一部分时，分数不如主源的另一份不动，避免用低分源盖掉手头的副轨。
                 if (!lacking && primaryScore >= 0 && score <= primaryScore) continue
@@ -280,11 +279,11 @@ object CrossTranslation {
             }
         }
         val best = maxOf(han, kana, hangul, latin)
-        if (best == 0) return Script.NONE
-        return when (best) {
-            han -> Script.HAN
-            kana -> Script.KANA
-            hangul -> Script.HANGUL
+        return when {
+            best == 0 -> Script.NONE
+            best == han -> Script.HAN
+            best == kana -> Script.KANA
+            best == hangul -> Script.HANGUL
             else -> Script.LATIN
         }
     }
