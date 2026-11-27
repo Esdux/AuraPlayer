@@ -185,7 +185,6 @@ fun LyricScreen(
                         // 完整处于封面页时把歌词 View 设为不可见：停止它的自绘与动画循环，
                         // 只停 position() 仍会按 60fps invalidate
                         it.visibility = if (active) android.view.View.VISIBLE else android.view.View.INVISIBLE
-                        it.position(position, isPlaying)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

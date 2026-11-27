@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
@@ -337,7 +338,14 @@ internal fun PlayerThemeBackground(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (config.weather != PlayerWeather.NONE) PlayerWeatherOverlay(config.weather, { phase }, isDark = isDark)
+        if (config.weather != PlayerWeather.NONE) {
+            // 自绘 View + Choreographer：按钮点按引起的整页重组不会推迟它的绘制。
+            AndroidView(
+                factory = { ctx -> WeatherView(ctx) },
+                update = { view -> view.bind(config.weather == PlayerWeather.RAIN, isDark) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 

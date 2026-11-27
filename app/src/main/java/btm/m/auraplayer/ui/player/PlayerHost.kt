@@ -2497,25 +2497,22 @@ private fun FullPlayerMetadataAndActionsLayer(
     }
 
     if (m.alpha > 0f && m.p > 0f && queueBlend < .01f && m.controlsVisibility > .001f) {
-        // 歌词显示时按钮靠右下角（新歌词页的位置），其余情况维持封面左下
-        val lyricsShown = m.p > .5f
+        // 按钮随切页进度连续位移（封面左下 → 歌词页右下），不再在 p=0.5 处硬跳：
+        // 硬跳会让它在滑动中途先出现在封面坐标、落页后再弹到右下角。
+        val travel = m.p.coerceIn(0f, 1f)
+        // 前段几乎不可见，后段平滑展开：smoothstep((p-0.55)/0.45)
+        val fadeT = ((m.p - .55f) / .45f).coerceIn(0f, 1f)
+        val menuFade = fadeT * fadeT * (3f - 2f * fadeT)
         val menuAnchorX = if (landscapeGeom != null) {
             landscapeGeom.rightPaneX
-        } else if (lyricsShown) {
-            // 右边距与底边距保持一致（12dp）
-            m.w - 12.dp - 44.dp
-        } else if (m.squareCardFullscreen) {
-            m.margin
         } else {
-            m.coverX
+            // 封面的起手锚点；右边距与底边距在落页时都取 12dp
+            lerp(if (m.squareCardFullscreen) m.margin else m.coverX, m.w - 12.dp - 44.dp, travel)
         }
         val menuAnchorY = if (landscapeGeom != null) {
             landscapeGeom.usableBottom - 46.dp
-        } else if (m.p > .5f) {
-            // 歌词页：贴右下角，底边距与右边距都取 12dp
-            m.h - m.portraitNav - 56.dp
         } else {
-            m.seekY - 50.dp
+            lerp(m.seekY - 50.dp, m.h - m.portraitNav - 56.dp, travel)
         }
         val menuMaxTop = if (landscapeGeom != null) landscapeGeom.usableTop else m.effectiveStatus + 8.dp
         LyricOptionsMenu(
@@ -2528,7 +2525,7 @@ private fun FullPlayerMetadataAndActionsLayer(
             menuMaxTop,
             Modifier
                 // 提高混色强度：贴玻璃更透一点
-                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha * .86f }
+                .graphicsLayer { this.alpha = m.alpha * menuFade * m.controlsVisibility * m.shareChromeAlpha * .86f }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
             onLyricMenuExpanded,
         )
@@ -2545,7 +2542,7 @@ private fun FullPlayerMetadataAndActionsLayer(
             topInset = menuMaxTop,
             paneLeftX = menuAnchorX,
             modifier = Modifier
-                .graphicsLayer { this.alpha = m.alpha * m.p * m.controlsVisibility * m.shareChromeAlpha }
+                .graphicsLayer { this.alpha = m.alpha * menuFade * m.controlsVisibility * m.shareChromeAlpha }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
         )
     }
@@ -3976,6 +3973,9 @@ private fun PlayerPagerUi(
         snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
             .collect { onPagerProgress(it.coerceIn(0f, 1f)) }
     }
+    // 连续进度（含拖动中的 offsetFraction）越过阈值即视为已进入歌词页方向；
+    // 用 derivedStateOf 把每帧浮点比较收敛成一次布尔翻转，避免整页每帧重组。
+    val lyricEngaged by remember { derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction > 0.02f } }
     Box(Modifier.fillMaxSize()) {
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
         if (page == 0) {
@@ -4039,8 +4039,9 @@ private fun PlayerPagerUi(
                 offsetMs = appearance.lyricOffsetMs.toLong(),
                 lyricTheme = appearance.lyricTheme,
                 lyricSmartWrap = appearance.lyricSmartWrap,
-                // 只在歌词页推进歌词，封面页时暂停渲染
-                active = pager.settledPage == 1,
+                // 一开始朝歌词页滑动就恢复推进（不必等落页）；完全滑回封面才停，
+                // 否则"刚滑动时歌词还是冻结的、到页才动"会像卡住。
+                active = lyricEngaged,
 
                 onSeek = { model.seekTo(it) },
                 onTogglePlayback = { model.togglePlayback() },
