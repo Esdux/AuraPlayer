@@ -6,8 +6,12 @@ import btm.m.auraplayer.lyrics.LyricFormat
 import btm.m.auraplayer.lyrics.LyricWordTiming
 
 /**
- * QQ 音乐 QRC：行首 [start,duration]（毫秒），行内每个字用 (offsetFromLineStart,duration,lang) 标记，
- * 标记之后到下一个标记之前的文字就是那一拍。
+ * QQ 音乐 QRC：行首 [start,duration]（毫秒），行内逐字用 (offset,duration,lang) 标记。
+ *
+ * 逐字标记有两种排布，QQ 自己导出的文件两种都会出现：
+ *  - 标记在字前：[0,1800](0,600,0)雨(600,600,0)后 —— offset 是相对行首的偏移；
+ *  - 标记在字后：[33835,359]水(33835,359)色(34194,374) —— 每字一行，括号里是绝对毫秒。
+ * 早期实现一律按「标记前的文字」取词，前置排布会整体错位一拍；这次两种都按各自语义取。
  *
  * 最小样例（三行，第三行只有时间没有字，应被丢弃）：
  *
@@ -24,6 +28,9 @@ object QrcParser {
     private val LINE = Regex("""^\s*\[(\d+),(\d+)\](.*)""")
     private val TAG = Regex("""^\s*\[([A-Za-z][A-Za-z0-9_]*):([^\]]*)\]\s*""")
     private val WORD = Regex("""\((\d+),(\d+)(?:,-?\d+)?\)""")
+
+    /** 任何仍残留在正文里的时间戳标记（含全角括号），一律从显示文本中剥掉。 */
+    private val RESIDUE = Regex("""[（(]\d+,\d+(?:,-?\d+)?[)）]""")
 
     fun seemsLike(body: String): Boolean = body.lineSequence().take(60).any { raw ->
         val m = LINE.find(raw) ?: return@any false
@@ -46,22 +53,39 @@ object QrcParser {
             val content = line.groupValues[3]
             val marks = WORD.findAll(content).toList()
             if (marks.isEmpty()) {
-                val text = unescape(content).trim()
+                val text = residueFree(unescape(content)).trim()
                 if (text.isEmpty()) continue
                 rows.add(LyricDocumentLine(text, start, start + duration))
                 continue
             }
+            // 排布只决定「文字在标记的哪一侧」，与时间基准无关。
+            val leading = content.take(marks.first().range.first).isBlank()
+            // 括号里的数是绝对毫秒还是相对行首的偏移，要看数值本身：QQ 的同一份 QRC 里
+            // 既有 "[0,1800](0,600,0)雨"（相对），也有 "[175665,736](175665,736)Kin"（绝对）。
+            // 早先按排布猜，绝对时间被当成偏移再加上行时间 → 整首歌词永远「还没唱到」。
+            val absolute = marks.count { (it.groupValues[1].toIntOrNull() ?: 0) >= start } * 2 >= marks.size
             val words = ArrayList<LyricWordTiming>(marks.size)
             var cursor = 0
-            for (m in marks) {
-                if (m.range.first < cursor) continue
-                val text = unescape(content.substring(cursor, m.range.first))
-                cursor = m.range.last + 1
+            for ((i, m) in marks.withIndex()) {
                 val offset = m.groupValues[1].toIntOrNull() ?: 0
                 val dur = m.groupValues[2].toIntOrNull() ?: 0
-                words.add(LyricWordTiming(text, start + offset, start + offset + dur))
+                val text: String
+                val at: Int
+                if (leading) {
+                    val from = m.range.last + 1
+                    val to = marks.getOrNull(i + 1)?.range?.first ?: content.length
+                    if (from > to) continue
+                    text = unescape(content.substring(from, to))
+                    at = if (absolute) offset else start + offset
+                } else {
+                    if (m.range.first < cursor) continue
+                    text = unescape(content.substring(cursor, m.range.first))
+                    cursor = m.range.last + 1
+                    at = if (absolute) offset else start + offset
+                }
+                words.add(LyricWordTiming(residueFree(text), at, at + dur))
             }
-            val tail = unescape(content.substring(cursor.coerceAtMost(content.length)))
+            val tail = if (leading) "" else unescape(content.substring(cursor.coerceAtMost(content.length)))
             val timed = trimEdges(words, tail)
             val text = timed.joinToString("") { it.text }
             if (text.isBlank()) continue
@@ -90,6 +114,9 @@ object QrcParser {
         words[last] = words[last].copy(text = words[last].text.trimEnd())
         return words.filter { it.text.isNotEmpty() }
     }
+
+    /** 时间戳标记不是歌词；任何分支漏剥都会以 "(33835,359)" 的形式出现在屏幕上。 */
+    private fun residueFree(s: String): String = RESIDUE.replace(s, "")
 
     private fun shiftAll(rows: List<LyricDocumentLine>, delta: Int): List<LyricDocumentLine> =
         rows.map { row ->

@@ -74,7 +74,10 @@ enum class LyricFormat(
             return LRC
         }
 
-        private val QRC_HEADER = Regex("""^\[\d+,\d+\]\(\d+,\d+""")
+        // QQ 导出的 QRC 有两种排布：逐字标记在字前（[t,d](off,dur,lang)字）或字后（[t,d]字(off,dur)）。
+        // 早期规则要求 "[d,d](" 紧邻，字后那种会被判成 KRC，圆括号就留在正文里（"水(33835,359)色"）。
+        // 因此只按「行首 [d,d] + 行内含圆括号时间戳」判 QRC；KRC 的逐字标记是尖括号，不会被误判。
+        private val QRC_HEADER = Regex("""^\[\d+,\d+\][^\n]*\(\d+,\d+""")
         // 放宽：酷狗有一部分歌词只有行级 [start,dur]（没有 <offset,dur,lang> 逐字标记），
         // 旧规则要求 <...> 会让它落到 LRC，于是 [39138,3980] 被当成歌词文本显示出来。
         private val KRC_HEADER = Regex("""^\[\d+,\d+\]""")
