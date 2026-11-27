@@ -51,7 +51,15 @@ object PlaylistCache {
     suspend fun load(context: Context, playlistId: Long, forceRefresh: Boolean, provider: String = ""): CachedPlaylist? =
         withContext(Dispatchers.IO) {
             val app = context.applicationContext
-            val accounts = if (provider.isBlank()) accountKeys(app) else listOf(accountKey(app, provider))
+            // 当前账号目录 + 磁盘上已存在的所有账号目录：断网后登录态校验失败会让 scope
+            // 退化（u123 → guest/c…），只查当前目录就永远读不到之前写的那份。
+            val accounts = buildList {
+                add(accountKey(app, provider))
+                addAll(accountKeys(app))
+                File(app.filesDir, DIR).listFiles()
+                    ?.filter { it.isDirectory }
+                    ?.forEach { add(it.name) }
+            }.distinct()
             val providers = if (provider.isBlank()) listOf("", PROVIDER_QQ) else listOf(provider)
             var best: CachedPlaylist? = null
             for (account in accounts) {

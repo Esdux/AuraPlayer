@@ -62,6 +62,8 @@ internal fun AppPage(
     floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
     floatingToolbar: @Composable () -> Unit = {},
     showLargeTitle: Boolean = true,
+    /** 非空时由 AppPage 自绘大标题行（标题 + 尾随状态），用于要在标题旁挂状态的页面 */
+    largeTitleRow: (@Composable RowScope.() -> Unit)? = null,
     onLargeTitleClick: (() -> Unit)? = null,
     pageBackground: (@Composable BoxScope.() -> Unit)? = null,
     useLegacyTopBarBackdrop: Boolean = pageBackground != null,
@@ -163,7 +165,8 @@ internal fun AppPage(
                         Box(Modifier.fillMaxWidth()) {
                             TopAppBar(
                                 title = "",
-                                largeTitle = if (showLargeTitle) title else "",
+                                // 自绘行时只留一个空格占位，保住大标题高度，标题由外层 Row 画
+                                largeTitle = if (showLargeTitle) (if (largeTitleRow == null) title else " ") else "",
                                 color = ComposeColor.Transparent,
                                 scrollBehavior = scroll,
                                 navigationIcon = {
@@ -172,6 +175,14 @@ internal fun AppPage(
                                 actions = { actions() },
                             )
                             Box(Modifier.matchParentSize()) {
+                                if (showLargeTitle && largeTitleRow != null) {
+                                    AppPageLargeTitleRow(
+                                        title = title,
+                                        trailing = largeTitleRow,
+                                        visibleAlpha = 1f - collapsedFraction,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
                                 if (showLargeTitle && onLargeTitleClick != null && collapsedFraction < 1f / 3f) {
                                     Box(
                                         Modifier.matchParentSize()
@@ -233,7 +244,8 @@ internal fun AppPage(
                         Box(Modifier.fillMaxWidth()) {
                             TopAppBar(
                                 title = "",
-                                largeTitle = if (showLargeTitle) title else "",
+                                // 自绘行时只留一个空格占位，保住大标题高度，标题由外层 Row 画
+                                largeTitle = if (showLargeTitle) (if (largeTitleRow == null) title else " ") else "",
                                 color = ComposeColor.Transparent,
                                 scrollBehavior = scroll,
                                 navigationIcon = {
@@ -245,6 +257,14 @@ internal fun AppPage(
                             )
                             // Overlay the collapsed title without contributing another row's height.
                             Box(Modifier.matchParentSize()) {
+                                if (showLargeTitle && largeTitleRow != null) {
+                                    AppPageLargeTitleRow(
+                                        title = title,
+                                        trailing = largeTitleRow,
+                                        visibleAlpha = 1f - collapsedFraction,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
                                 if (showLargeTitle && onLargeTitleClick != null && collapsedFraction < 1f / 3f) {
                                     // Restrict taps to the expanded title area, below navigation/actions.
                                     Box(
@@ -299,6 +319,41 @@ internal fun AppPage(
     overlay()
     }
     }
+    }
+}
+
+/**
+ * AppPage 自绘大标题行：标题与尾随状态共享基线，标题先按自身宽度占位，
+ * 剩余宽度留给状态（它带 weight，超宽时先被截断，不挤压标题）。
+ */
+@Composable
+private fun AppPageLargeTitleRow(
+    title: String,
+    trailing: @Composable RowScope.() -> Unit,
+    visibleAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = TopAppBarDefaults.CollapsedHeight),
+        contentAlignment = Alignment.TopStart,
+    ) {
+        Row(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = TopAppBarDefaults.TitlePadding)
+                .graphicsLayer { alpha = visibleAlpha },
+        ) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.title1,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.alignByBaseline(),
+            )
+            Row(Modifier.padding(start = 8.dp).weight(1f, fill = false).alignByBaseline()) { trailing() }
+        }
     }
 }
 

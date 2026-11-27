@@ -5,6 +5,8 @@ import android.content.Context
 import android.util.Log
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.netease
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,19 @@ data class LocalTrack(
 )
 
 /**
+ * 本地索引库扫描进度
+ *
+ * [scanned]/[total] 是 MediaStore 行计数：扫描期间 [total] 取 cursor.count，扫描结束统一收敛到
+ * 去重后的曲目数；[lastFinishedAt] 是上一次扫描完成的时刻，0 表示还没扫过。
+ */
+data class ScanProgress(
+    val scanning: Boolean = false,
+    val scanned: Int = 0,
+    val total: Int = 0,
+    val lastFinishedAt: Long = 0L,
+)
+
+/**
  * MediaStore 全量扫描 + 签名比对 + JSON 缓存的本地曲库
  *
  * 扫描条件与 SPlayer 一致：IS_MUSIC != 0 AND SIZE > 0，排除已删文件的 0 字节残留条目
@@ -52,6 +67,16 @@ object LocalLibrary {
     @Volatile private var indexRef: MusicIdIndex? = null
     private val warming = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 进度刷新间隔：每秒最多 5 次，逐行写 State 会拖慢扫描并造成过频重组 */
+    private const val PROGRESS_INTERVAL_MS = 200L
+
+    private val progressState = mutableStateOf(ScanProgress())
+
+    /** 本地页标题行订阅的扫描进度 */
+    val scanProgress: State<ScanProgress> get() = progressState
+
+    @Volatile private var progressPublishAt = 0L
 
     /** 当前缓存快照，未加载时为空 */
     fun current(): List<LocalTrack> = tracks
@@ -77,7 +102,14 @@ object LocalLibrary {
         if (cached != null && cached.second == sig) {
             tracks = cached.first
             loadedSignature = sig
+            // 索引文件可能从来没写成功（旧版本、扫描时无权限）：曲库有内容而索引为空时重建一次，
+            // 否则 163key 反查（收藏状态、云端同曲）永远命中不了，表现为"收藏全丢"。
+            if (index.size() == 0 && cached.first.isNotEmpty()) {
+                warming.set(false)
+                return rescan(app, force = true)
+            }
             if (index.signature != sig) { index.setSignature(sig); index.save() }
+            syncIndexedCount(tracks.size)
             return tracks
         }
         return rescan(app)
@@ -94,9 +126,13 @@ object LocalLibrary {
         val app = context.applicationContext
         val index = MusicIdIndex.of(app)
         indexRef = index
+        markScanStarted()
         val scanned = runCatching { query(app, index) }.getOrDefault(emptyList())
         // force 也保留这层兜底：读不到 MediaStore（没权限）时不能把已有索引清空
-        if (scanned.isEmpty() && tracks.isNotEmpty()) return tracks
+        if (scanned.isEmpty() && tracks.isNotEmpty()) {
+            abortScan()
+            return tracks
+        }
         val sig = signature(app)
         val written = runCatching { writeCache(app, scanned, sig) }.isSuccess
         if (written || force) {
@@ -105,6 +141,7 @@ object LocalLibrary {
             index.setSignature(sig)
             index.save()
         }
+        finishScan(tracks.size)
         return tracks
     }
 
@@ -159,6 +196,7 @@ object LocalLibrary {
             null,
             MediaStore.Audio.Media.TITLE + " ASC",
         )?.use { cursor ->
+            beginBatches(cursor.count)
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
@@ -169,7 +207,10 @@ object LocalLibrary {
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
             val relativeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
             val volumeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.VOLUME_NAME)
+            var processed = 0
             while (cursor.moveToNext()) {
+                processed++
+                reportProgress(processed)
                 val id = cursor.getLong(idCol)
                 val title = cursor.getString(titleCol) ?: cursor.getString(nameCol) ?: "未知曲目"
                 val artist = cursor.getString(artistCol) ?: "未知歌手"
@@ -218,6 +259,54 @@ object LocalLibrary {
             }
         }
         return dedup.values.toList()
+    }
+
+    /** 点击「更新本地索引库」时先同步置位，避免从点击到扫描线程启动之间的空窗 */
+    fun markScanStarted() {
+        progressPublishAt = System.currentTimeMillis()
+        progressState.value = progressState.value.copy(scanning = true, scanned = 0)
+    }
+
+    /** 拿到 MediaStore 总行数后发布首帧：有 total 才能算百分比 */
+    private fun beginBatches(total: Int) {
+        progressPublishAt = System.currentTimeMillis()
+        progressState.value = progressState.value.copy(scanning = true, scanned = 0, total = total)
+    }
+
+    /** 逐行累加；未满 [PROGRESS_INTERVAL_MS] 直接丢弃，保证每秒最多 5 次 */
+    private fun reportProgress(scanned: Int) {
+        val now = System.currentTimeMillis()
+        if (now - progressPublishAt < PROGRESS_INTERVAL_MS) return
+        progressPublishAt = now
+        progressState.value = progressState.value.copy(scanning = true, scanned = scanned)
+    }
+
+    /** 扫描结束：scanned=total、scanning=false，记录完成时刻 */
+    private fun finishScan(total: Int) {
+        progressPublishAt = 0L
+        progressState.value = ScanProgress(
+            scanning = false,
+            scanned = total,
+            total = total,
+            lastFinishedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /** 扫描中止（读不到 MediaStore）：保留上次总数，只做收尾 */
+    private fun abortScan() {
+        progressPublishAt = 0L
+        val last = progressState.value
+        progressState.value = last.copy(
+            scanning = false,
+            scanned = last.total,
+            lastFinishedAt = System.currentTimeMillis(),
+        )
+    }
+
+    /** 命中缓存时只同步已建索引的数量，不算一次扫描 */
+    private fun syncIndexedCount(count: Int) {
+        if (count <= 0) return
+        progressState.value = progressState.value.copy(scanned = count, total = count)
     }
 
     private fun readCache(context: Context): Pair<List<LocalTrack>, String>? = runCatching {
@@ -293,27 +382,18 @@ object LocalPlaybackSource {
             // 首次点击时预热可能还没跑完：同步读一次磁盘缓存（毫秒级），
             // 否则断网时索引为空 → 只能走网络 → 播放失败
             val loaded = runCatching { LocalLibrary.ensure(context) }.getOrNull()
-            Log.i("LocalPlayback", "ensure loaded=" + (loaded?.size ?: -1))
         }
         val count = LocalLibrary.current().size
         if (count == 0) {
-            Log.w("LocalPlayback", "miss: index empty name=" + song.title.take(30))
             return null
         }
         val byId = if (song.netease) LocalLibrary.uriForMusicId(song.id) else null
         if (byId != null) {
-            Log.i("LocalPlayback", "hit byId id=" + song.id + " -> " + byId)
             return byId
         }
         val byFp = LocalLibrary.uriForFingerprint(song.title, song.artist, song.duration)
         if (byFp != null) {
-            Log.i("LocalPlayback", "hit byFingerprint name=" + song.title.take(30) + " -> " + byFp)
         } else {
-            Log.w(
-                "LocalPlayback",
-                "miss fingerprint name=" + song.title.take(30) + " artist=" + song.artist.take(20) +
-                    " dur=" + song.duration + " index=" + count,
-            )
         }
         return byFp
     }

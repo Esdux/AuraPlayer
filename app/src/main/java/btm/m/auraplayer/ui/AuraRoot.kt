@@ -494,6 +494,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                                 AppPage(
                                     title = if (immersiveHomeBanner) "" else if (tab == 0) "Aura Player" else rootLabels[tab],
                                     showLargeTitle = !immersiveHomeBanner,
+                                    largeTitleRow = if (tab == 2) { { LocalIndexScanStatus() } } else null,
                                     topBarTint = homeBannerTheme?.topBarTint,
                                     useLegacyTopBarBackdrop = false,
                                     pageBackground = if (coloredHomeBg && homeBannerTheme != null && activeBannerConfig != null && activeStyleConfig != null) {

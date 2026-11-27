@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import btm.m.auraplayer.ui.tr
 
 /**
  * 本地索引库「立即更新」入口
@@ -20,11 +21,13 @@ object LocalIndexRefresh {
 
     fun refresh(context: Context, onDone: (Int) -> Unit = {}) {
         val app = context.applicationContext
+        // 点击即置 scanning=true / scanned=0，避免从点击到扫描线程启动之间的空窗
+        LocalLibrary.markScanStarted()
         scope.launch {
             val count = runCatching { LocalLibrary.rescan(app, force = true) }
                 .getOrDefault(emptyList<LocalTrack>()).size
             withContext(Dispatchers.Main) {
-                Toast.makeText(app, "索引已更新：" + count + " 首", Toast.LENGTH_SHORT).show()
+                Toast.makeText(app, tr("index_refresh_done", "索引已更新：%d 首").format(count), Toast.LENGTH_SHORT).show()
                 onDone(count)
             }
         }
