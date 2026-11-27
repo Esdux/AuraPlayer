@@ -81,8 +81,12 @@ android {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
+            // 没有配 release 签名（fork / CI 未注入 secrets）时退到 debug 签名：
+            // 产物可以直接安装；代价是包名相同但签名与正式版不同，覆盖安装需先卸载旧版。
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
         }
     }
