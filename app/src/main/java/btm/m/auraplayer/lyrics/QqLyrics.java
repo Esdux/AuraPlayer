@@ -158,7 +158,14 @@ final class QqLyrics {
                 "User-Agent", "okhttp/3.14.9", "Referer", "https://y.qq.com/",
                 "Content-Type", "application/json");
         String text = r.text();
-        return text == null ? null : new org.json.JSONObject(text);
+        android.util.Log.i(TAG, "post " + method + " http=" + r.code + " bytes=" + (text == null ? -1 : text.length()));
+        if (text == null) return null;
+        try {
+            return new org.json.JSONObject(text);
+        } catch (org.json.JSONException bad) {
+            android.util.Log.i(TAG, "post " + method + " not-json: " + text.substring(0, Math.min(180, text.length())));
+            return null;
+        }
     }
 
     /**
@@ -216,6 +223,10 @@ final class QqLyrics {
         param.put("grp", 1);
         org.json.JSONObject o = post("DoSearchForQQMusicLite", "music.search.SearchCgiService", param);
         if (o == null) return out;
+        org.json.JSONObject r0 = o.optJSONObject("req_0");
+        android.util.Log.i(TAG, "search '" + keyword + "' code=" + o.optInt("code") + " req0=" + (r0 != null)
+                + " req0code=" + (r0 == null ? -1 : r0.optInt("code")) +
+                " head=" + o.toString().substring(0, Math.min(160, o.toString().length())));
         answered[0] = true;
         org.json.JSONObject data = o.optJSONObject("req_0");
         data = data == null ? null : data.optJSONObject("data");

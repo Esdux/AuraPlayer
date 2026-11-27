@@ -65,7 +65,6 @@ object QqLyricSource {
             // 候选必须走签名搜索：未签名的 QqLyrics.search 对日文/冷门曲恒 0 命中，
             // 手动匹配页因此永远看不到 QQ
             val found = signedCandidates(terms)
-            Log.i(TAG, "qq list terms=" + terms + " hits=" + found.size)
             found
         }.getOrElse { error ->
             LyricSourceResult.logMiss(SOURCE, "search failed: " + error)
@@ -268,10 +267,6 @@ object QqLyricSource {
         val ids = signedSearch(terms)
         hits[0] = ids.size
         val id = ids.firstOrNull { it > 0L }
-        Log.i(
-            TAG,
-            "qq-qrc signed search terms=" + terms + " hits=" + ids.size + " pick=" + (id ?: 0L),
-        )
         return if (id == null) emptyList() else listOf(id)
     }
 
@@ -294,19 +289,15 @@ object QqLyricSource {
         if (id <= 0L) {
             val candidate = firstVecSongId(title, artist, album, durationMs)
             if (candidate > 0L) {
-                Log.i(TAG, "qq-qrc via=" + via + " vecFirst=" + candidate + " name=" + title.take(40))
                 return probe(candidate, title, artist, album, durationMs, hits, via + "-vec", started)
             }
-            Log.w(TAG, "qq-qrc via=" + via + " miss=no-vec " + "name=" + title.take(40))
             return null
         }
         val label = "qq-qrc via=" + via + " songID=" + id + " name=" + title.take(40)
         val hold = runCatching { requestQrc(id, title, artist, album, durationMs) }.getOrElse { error ->
-            Log.w(TAG, label + " miss=request " + error)
             return null
         }
         if (hold == null) {
-            Log.w(TAG, label + " hits=" + hits + " cipher=0 miss=no-data")
             return null
         }
         val payload = LyricSourceResult.of(
@@ -320,21 +311,9 @@ object QqLyricSource {
         )
         val elapsed = SystemClock.uptimeMillis() - started
         if (payload == null) {
-            Log.w(
-                TAG,
-                label + " hits=" + hits + " cipher=" + hold.cipherChars + " plain=" + hold.body.length +
-                    " crypt=" + hold.decrypted + " format=none wordByWord=false ms=" + elapsed +
-                    " miss=no-timed-lines",
-            )
             return null
         }
         val result = payload.result
-        Log.i(
-            TAG,
-            label + " hits=" + hits + " cipher=" + hold.cipherChars + " plain=" + hold.body.length +
-                " crypt=" + hold.decrypted + " format=" + result.format +
-                " wordByWord=" + result.hasWordByWord + " lines=" + result.lineCount + " ms=" + elapsed,
-        )
         return payload
     }
 

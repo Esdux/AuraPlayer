@@ -131,8 +131,11 @@ object ManualLyricMatch {
         return listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ")
     }
 
-    private suspend fun candidates(song: Song, terms: String, wanted: LyricMatch.Wanted): List<ManualLyricCandidate> {
-        if (terms.isBlank()) return emptyList()
+    // 候选检索要走网络：调用方在 Main（面板刚打开就发起），直接调用会抛
+    // NetworkOnMainThreadException，被 runCatching 吞掉 → 面板里 QQ/酷我永远没有条目。
+    private suspend fun candidates(song: Song, terms: String, wanted: LyricMatch.Wanted): List<ManualLyricCandidate> =
+        withContext(Dispatchers.IO) {
+        if (terms.isBlank()) return@withContext emptyList()
         val answered = booleanArrayOf(false)
         val rows = buildList {
             runCatching { QqLyrics.search(terms, answered) }.getOrNull()
@@ -150,7 +153,7 @@ object ManualLyricMatch {
                     add(ManualLyricSource.of(hub.source) to candidate)
                 }
         }
-        return rows
+        rows
             .distinctBy { it.first.key + ":" + it.second.id }
             .map { row ->
                 val candidate = row.second

@@ -103,10 +103,6 @@ object KugouLyricSource {
                 val found = get(searchUrl(terms, hash, durationMs)) ?: return@runCatching emptyList()
                 val candidates = org.json.JSONObject(found).optJSONArray("candidates")
                     ?: return@runCatching emptyList()
-                Log.i(
-                    TAG,
-                    "list terms=" + terms + " hash=" + hash.take(8) + " hits=" + candidates.length(),
-                )
                 val rows = ArrayList<LyricSourceHub.HubCandidate>(candidates.length())
                 for (i in 0 until candidates.length()) {
                     val item = candidates.optJSONObject(i) ?: continue
@@ -165,7 +161,6 @@ object KugouLyricSource {
             }
             out.toString()
         } catch (error: Throwable) {
-            Log.w(TAG, "hash failed file=" + path + " " + error)
             null
         }
     }
@@ -183,17 +178,14 @@ object KugouLyricSource {
         if (computed != null) {
             val size = fileSize.takeIf { it > 0L } ?: runCatching { File(filePath.orEmpty()).length() }
                 .getOrDefault(0L)
-            Log.i(TAG, "hash=" + computed.take(8) + " size=" + size + " file=" + filePath)
             return computed
         }
         // 在线曲没有本地文件算不出 hash，但 krcs 搜索强依赖它（只给 keyword 时候选恒空），
         // 所以先用酷狗 mobilecdn 搜一遍拿 FileHash
         val searched = searchOnlineHash(name)
         if (searched.isNotEmpty()) {
-            Log.i(TAG, "hash from search=" + searched.take(8) + " name=" + name.take(40))
             return searched
         }
-        Log.i(TAG, "hash unavailable name=" + name.take(40) + " file=" + (filePath ?: "none") + " -> keyword search")
         return ""
     }
 
@@ -217,7 +209,6 @@ object KugouLyricSource {
             val bytes = Base64.decode(content, Base64.DEFAULT)
             val text = if (krc) KrcDecoder.decode(bytes) else String(bytes, Charsets.UTF_8)
             if (!text.isNullOrBlank()) {
-                Log.i(TAG, "trans ok fmt=" + fmt + " len=" + text.length)
                 return text
             }
         }
@@ -260,7 +251,6 @@ object KugouLyricSource {
         val bytes = Base64.decode(content, Base64.DEFAULT)
         val text = if (krc) KrcDecoder.decode(bytes) else String(bytes, Charsets.UTF_8)
         if (text.isNullOrBlank()) return null
-        Log.i(TAG, "ok fmt=" + fmt + " len=" + text.length + " hash=" + hash.take(8))
         return fmt to text
     }
 
@@ -275,10 +265,8 @@ object KugouLyricSource {
             headers.forEach { (k, v) -> addHeader(k, v) }
         }.build()
         client.newCall(request).execute().use { response ->
-            Log.i(TAG, "GET " + response.code + " " + url)
             if (!response.isSuccessful) return@use null
             val body = response.body?.string() ?: return@use null
-            Log.i(TAG, "body " + body.take(200))
             body
         }
     }.getOrNull()

@@ -85,29 +85,15 @@ object CrossTranslation {
         return try {
             val borrowed = withTimeoutOrNull(SOURCE_BUDGET_MS) { borrow(song, primary, repo) }
             if (borrowed == null) {
-                Log.i(TAG, "primary=" + main + " translation=none hits=0/" + primary.size + " coverage=0%")
                 primary
             } else if (borrowed.hits * 100 < primary.size * MIN_COVERAGE_PERCENT) {
-                Log.i(
-                    TAG,
-                    "primary=" + main + " translation=" + borrowed.source + " hits=" + borrowed.hits +
-                        "/" + primary.size + " coverage=" + borrowed.coverage + "% dropped (<" +
-                        MIN_COVERAGE_PERCENT + "%)",
-                )
                 primary
             } else {
-                Log.i(
-                    TAG,
-                    "primary=" + main + " translation=" + borrowed.source + " hits=" + borrowed.hits +
-                        "/" + primary.size + " coverage=" + borrowed.coverage + "% score=" + borrowed.score +
-                        " tolerance=±" + ALIGN_TOLERANCE_MS + "ms",
-                )
                 borrowed.lines
             }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            Log.w(TAG, "primary=" + main + " failed: " + t)
             primary
         }
     }
