@@ -451,6 +451,8 @@ data class Appearance(
     val homeSidebar: HomeSidebarConfig = HomeSidebarConfig(),
     val search: SearchSettingsConfig = SearchSettingsConfig(),
     val bottomNavigationTabs: Set<BottomNavigationTab> = BottomNavigationTab.defaults,
+    val startupTab: BottomNavigationTab = BottomNavigationTab.HOME,
+    val autoPlayOnLaunch: Boolean = false,
 ) {
     val monet: Boolean get() = colorExtractionMode == ColorExtractionMode.MONET
     val isOklabColor: Boolean get() = colorExtractionMode == ColorExtractionMode.OKLAB
@@ -659,6 +661,9 @@ class AuraSettings(context: Context) {
             search = decodeSearchSettingsConfig(prefs.getString("searchSettingsConfig", null)),
             bottomNavigationTabs = BottomNavigationTab.entries.filter { it.key in navigationTabKeys }.toSet()
                 .ifEmpty { BottomNavigationTab.defaults },
+            startupTab = BottomNavigationTab.entries.firstOrNull { it.key == prefs.getString("startupTab", null) }
+                ?: BottomNavigationTab.HOME,
+            autoPlayOnLaunch = prefs.getBoolean("autoPlayOnLaunch", false),
         )
     }
     fun update(transform: (Appearance) -> Appearance) {
@@ -698,6 +703,8 @@ class AuraSettings(context: Context) {
             .putString("uiScalePreset", v.uiScalePreset.name)
             .putInt("customUiScalePercentHundredths", v.customUiScalePercentHundredths)
             .putStringSet("bottomNavigationTabs", v.bottomNavigationTabs.mapTo(mutableSetOf()) { it.key })
+            .putString("startupTab", v.startupTab.key)
+            .putBoolean("autoPlayOnLaunch", v.autoPlayOnLaunch)
             .putBoolean("predictive", v.predictive).putFloat("backMaximum", v.maxBackProgress)
             .putString("theme", v.theme).putString("uiStyle", v.uiStyle)
             .putString("colorExtractionMode", v.colorExtractionMode.prefValue)

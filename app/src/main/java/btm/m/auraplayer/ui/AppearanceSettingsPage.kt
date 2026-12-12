@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.AppGlassMaterial
+import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.data.DEFAULT_UI_SCALE_PERCENT
 import btm.m.auraplayer.data.DEFAULT_HDR_PEAK_GAIN
 import btm.m.auraplayer.data.HDR_PEAK_GAIN_RANGE
@@ -79,7 +80,7 @@ fun AppearanceSettingsPage(
             "theme_mode" -> 0
             "theme", "app_glass_material", "settings_icon_family", "settings_icon_style" -> 1
             "navigation_style", "navigation_material", "bottom_navigation_content",
-            "navigation_labels", "nav_vertical_offset",
+            "navigation_labels", "nav_vertical_offset", "startup_tab",
             -> 2
             "predictive_back", "back_maximum", "adapt_irregular_covers", "hdr_highlights", "hdr_cover_art",
             "hdr_cover_database", "hdr_control_peak_gain", "select_language", "ui_scale" -> 3
@@ -161,6 +162,16 @@ fun AppearanceSettingsPage(
                     }
                 }
                 InlineSettingControl(InlineSettingKey.BOTTOM_NAVIGATION_CONTENT, model)
+                SettingsHighlightItem("startup_tab") {
+                    GlassDropdownPreference(
+                        title = tr("startup_tab", "启动默认首页"),
+                        items = BottomNavigationTab.entries.map { bottomNavigationTabLabel(it) },
+                        selectedIndex = value.startupTab.ordinal,
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        model.updateSettings { it.copy(startupTab = BottomNavigationTab.entries[index]) }
+                    }
+                }
                 InlineSettingControl(InlineSettingKey.NAVIGATION_LABELS, model)
                 InlineSettingControl(InlineSettingKey.NAV_VERTICAL_OFFSET, model)
             }

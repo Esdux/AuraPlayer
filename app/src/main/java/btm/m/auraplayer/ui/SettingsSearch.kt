@@ -477,6 +477,16 @@ internal fun buildSettingsSearchEntries(
         )
         add(
             SettingsSearchEntry(
+                id = "startup_tab",
+                category = SettingsSearchCategory.APPEARANCE,
+                title = tr("startup_tab", "启动默认首页"),
+                path = listOf(appearance),
+                keywords = listOf(appearance, "startup", "launch", "tab", "启动", "首页", "默认"),
+                target = SettingsSearchTarget.Route("appearance_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "nav_vertical_offset",
                 category = SettingsSearchCategory.APPEARANCE,
                 title = tr("nav_vertical_offset", "底部导航栏垂直偏移"),
@@ -1130,6 +1140,17 @@ internal fun buildSettingsSearchEntries(
                 title = tr("haptic_strength", "触感强度"),
                 path = listOf(otherTitle, tr("other_general", "常规")),
                 keywords = listOf("振动", "震动", "haptic", "vibration", "振動"),
+                target = SettingsSearchTarget.Route("other_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "auto_play_on_launch",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("auto_play_on_launch", "启动时自动播放"),
+                summary = tr("auto_play_on_launch_summary", "启动应用时恢复上次的播放队列并开始播放"),
+                path = listOf(otherTitle, tr("other_general", "常规")),
+                keywords = listOf(playback, information, "autoplay", "resume", "startup", "自动播放", "启动", "恢复"),
                 target = SettingsSearchTarget.Route("other_settings"),
             ),
         )

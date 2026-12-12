@@ -713,11 +713,29 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) { refreshLibrary(debounce = true) }
     }
+    /**
+     * 启动自动播放：只在 controller 连接成功、队列已由 PlaybackService.restoreState 恢复后调用。
+     * 开关为真时无条件尝试开播；任何失败静默忽略，不在启动时打扰用户。
+     */
+    private fun autoPlayOnLaunchIfNeeded() {
+        if (!settings.value.autoPlayOnLaunch) return
+        runCatching {
+            // ① controller 未连接 / 仍在 buildAsync()：直接跳过
+            val player = controller ?: return@runCatching
+            // ② 队列为空（restoreState 已提前返回）：静默跳过，不报错
+            if (player.mediaItemCount <= 0) return@runCatching
+            // ③ 云端流在 restoreState 里没有 prepare，这里补一次再起播
+            player.prepare()
+            player.play()
+        }
+    }
+
     init {
         app.contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
         future.addListener({
             runCatching { future.get() }.onSuccess { controller = it; it.addListener(listener); listener.onEvents(it, Player.Events(androidx.media3.common.FlagSet.Builder().build())) }
                 .onFailure { error = tr("player_connect_error", "无法连接播放服务") }
+            autoPlayOnLaunchIfNeeded()
         }, ContextCompat.getMainExecutor(app))
         viewModelScope.launch {
             while (isActive) {

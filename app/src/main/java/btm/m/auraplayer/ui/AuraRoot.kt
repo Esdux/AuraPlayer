@@ -210,9 +210,11 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         else permission.launch(Manifest.permission.READ_MEDIA_AUDIO)
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refreshLibrary() }
-    val selected = rememberSaveable { mutableIntStateOf(0) }
     val navigationTabs = settings.visibleBottomNavigationTabs()
     val tabIds = navigationTabs.map { it.ordinal }
+    val selected = rememberSaveable {
+        mutableIntStateOf(settings.startupTab.ordinal.takeIf { it in tabIds } ?: BottomNavigationTab.HOME.ordinal)
+    }
     val activeTab = selected.intValue.takeIf { it in tabIds } ?: tabIds.first()
     LaunchedEffect(tabIds) {
         if (selected.intValue !in tabIds) selected.intValue = tabIds.first()

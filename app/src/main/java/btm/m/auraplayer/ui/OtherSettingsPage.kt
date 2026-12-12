@@ -28,6 +28,14 @@ internal fun OtherSettingsPage(model: AuraViewModel, padding: PaddingValues, ope
         item("general") {
             Group(tr("other_general", "常规")) {
                 Preference(tr("performance_monitor", "性能监控")) { open("performance_monitor") }
+                SettingsHighlightItem("auto_play_on_launch") {
+                    SwitchPreference(
+                        title = tr("auto_play_on_launch", "启动时自动播放"),
+                        summary = tr("auto_play_on_launch_summary", "启动应用时恢复上次的播放队列并开始播放"),
+                        checked = settings.autoPlayOnLaunch,
+                        onCheckedChange = { checked -> model.updateSettings { it.copy(autoPlayOnLaunch = checked) } },
+                    )
+                }
                 SettingsHighlightItem("haptic_strength") {
                     GlassDropdownPreference(
                         title = hapticTitle,
