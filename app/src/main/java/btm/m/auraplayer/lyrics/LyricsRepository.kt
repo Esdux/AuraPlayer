@@ -51,6 +51,8 @@ class LyricsRepository(
         private set
     @Volatile
     internal var primaryScore: Int = -1
+    /** 主歌词的文件格式标签（KRC/QRC/TTML/LRC），摘要里显示「在线 · KRC」。 */
+    internal var primaryFormat: String = ""
         private set
 
     /** 跨源译文合并开关；每次读设置，用户改了立刻生效，读不到时按默认（开启）处理。 */
@@ -60,6 +62,7 @@ class LyricsRepository(
 
     internal fun primaryLyricSource(): String = primarySource
     internal fun primaryLyricScore(): Int = primaryScore
+    internal fun primaryLyricFormat(): String = primaryFormat
     /**
      * 导出为可内嵌的 LRC 文本（下载时写进音频标签）。
      * 放在本类是因为 LyricLine 的时间/文本字段是包内可见，外部包读不到。
@@ -167,6 +170,10 @@ class LyricsRepository(
         }
         // Same race and 400ms database grace as LyricSource.race; rich ID sources do not
         // delay the catalogue fallback. The original five-provider matching stays intact.
+        // Hub 竞速拿到的源名与格式先存这里：内嵌逐行被在线逐字顶掉时要一起写回，
+        // 否则摘要只能显示笼统的「在线」。
+        var hubSource = ""
+        var hubFormat = ""
         supervisorScope {
             val answers = Channel<Answer>(Channel.UNLIMITED)
             val jobs = mutableListOf<Job>()
@@ -200,9 +207,12 @@ class LyricsRepository(
                     qqId = if (!neteaseSong && song.provider == "qq") song.id.toString() else null,
                 )?.let { pick ->
                     // 只有主歌词还没定型（首次在线取词）才认 Hub 的源名；磁盘缓存命中时保持 cache/local。
+                    hubSource = pick.result.source
+                    hubFormat = LyricFormat.sniff(pick.result.text).label
                     if (own.isEmpty()) {
                         primarySource = pick.result.source
                         primaryScore = pick.score.total
+                        primaryFormat = hubFormat
                     }
                     LyricParse.parse(pick.result.text, pick.payload.translation, pick.payload.roma)
                 }.orEmpty()
@@ -250,7 +260,15 @@ class LyricsRepository(
                         continue
                     }
                     val rows = LyricParse.splitInlineTranslations(answer.lines)
-                    own = if (answer.rank < rank) {
+                    // 本地/内嵌歌词让 rank 停在 -1，会把所有在线结果挡在外面：内嵌只有逐行时，
+                    // 在线的逐字版本永远上不来（生活革命 PEDRO. 默认走内嵌逐行）。
+                    // 手头没有逐字轴、而这份在线结果有逐字轴，就让在线这份当主歌词。
+                    val richer = rows.any { it.hasWords() } && own.none { it.hasWords() }
+                    if (richer && own.isNotEmpty()) {
+                        primarySource = hubSource.ifEmpty { "online" }
+                        primaryFormat = hubFormat
+                    }
+                    own = if (answer.rank < rank || richer) {
                         val merged = LyricParse.borrow(rows, own, true, true).lines
                         rank = answer.rank
                         merged

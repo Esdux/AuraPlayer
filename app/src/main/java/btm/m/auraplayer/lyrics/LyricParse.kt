@@ -35,7 +35,9 @@ object LyricParse {
         val texts = assign(lines, tr, ::translatable)
         val out = ArrayList<LyricLine>(lines.size)
         for ((i, line) in lines.withIndex()) {
-            val text = texts[i]
+            // 同文种不算译文：酷狗的 contenttype=1 常常是同名歌曲的另一份原文（这里就是另一份
+            // 中文 LRC），照单贴上去会把原文填进译文行（失控（女生版））。
+            val text = texts[i]?.takeIf { scriptOf(it) != scriptOf(line.text) }
             out.add(if (text == null) line else withTranslation(line, text))
         }
         return out
@@ -190,7 +192,10 @@ object LyricParse {
         val out = own.mapIndexed { i, line ->
             var l = line
             val t = tr?.get(i)
-            if (t != null && l.translation == null && letters(t) != letters(l.text)) {
+            // 同文种不算译文：另一份拷贝的「translation」经常是它自己的原文（KRC contenttype=1），
+            // 只看「字不同」会把中文原文塞进中文歌词的译文行（失控（女生版））。
+            val borrowed = t != null && l.translation == null && letters(t) != letters(l.text)
+            if (borrowed && scriptOf(t!!) != scriptOf(l.text)) {
                 l = withTranslation(l, t)
                 nt++
             }
@@ -225,6 +230,32 @@ object LyricParse {
      * letters than Han characters. A Chinese song has no translation anywhere, and asking the
      * catalogues for one on every Chinese track would be requests for nothing.
      */
+    /** 粗分文种：假名/谚文优先，其次汉字、拉丁。0=NONE 1=HAN 2=KANA 3=HANGUL 4=LATIN。
+     * 「生活革命」这类日文歌词汉字数量压倒假名，按字数取多数会把日文判成中文，
+     * 于是「日文原文 + 中文译文」被当成同文种丢掉，反过来中文原文也会被塞进译文行。 */
+    @JvmStatic
+    fun scriptOf(text: String): Int {
+        var han = 0
+        var kana = 0
+        var hangul = 0
+        var latin = 0
+        for (ch in text) {
+            when (ch.code) {
+                in 0x4E00..0x9FFF -> han++
+                in 0x3040..0x30FF -> kana++
+                in 0xAC00..0xD7AF -> hangul++
+                in 0x0041..0x005A, in 0x0061..0x007A -> latin++
+            }
+        }
+        return when {
+            kana > 0 && kana * 4 >= han -> 2
+            hangul > 0 -> 3
+            han > 0 -> 1
+            latin > 0 -> 4
+            else -> 0
+        }
+    }
+
     @JvmStatic
     fun foreign(lines: List<LyricLine>): Boolean {
         var han = 0
@@ -335,12 +366,47 @@ object LyricParse {
         return copy
     }
 
+    /** 制作名单行的特征词。酷狗把整段名单编成带逐字时间轴的行，不去掉就会当歌词逐字渲染。 */
+    private val CREDIT_LINE = Regex(
+        "作词|作曲|编曲|制作人|制作|Midi|吉他|贝斯|和声|弦乐|录音|混音|母带|统筹|封面|出品|企划|营销|监制|发行|未经许可",
+    )
+
+    /** 「歌手 - 歌名」这种页眉行，通常挂在第一句歌词前面。 */
+    private val CREDIT_NAME = Regex("^\\s*\\S+\\s*[-–—]\\s*\\S+\\s*$")
+
+    /**
+     * 截掉开头的制作名单。
+     *
+     * 酷狗 KRC 会把作词/作曲/编曲/制作人/录音/混音/母带/出品这一整段编成带时间轴的逐字行
+     * （失控（女生版）：第 11-27 行，第一句真歌词在 24.16 秒）。只从第一行开始连续截、只截
+     * 30 秒以内的行，并且要求至少 3 行、不超过全篇 40%，否则宁可不动 - 说唱歌词里出现
+     * 「制作人」不能把正文吃掉。
+     *
+     * @returns 截过的列表；不满足条件时返回同一个实例
+     */
+    @JvmStatic
+    fun stripCredits(lines: List<LyricLine>): List<LyricLine> {
+        if (lines.size < 8) return lines
+        var cut = 0
+        while (cut < lines.size && cut < 30) {
+            val line = lines[cut]
+            if (line.start > 30_000) break
+            val text = line.text.trim()
+            val credit = text.isNotEmpty() &&
+                (CREDIT_LINE.containsMatchIn(text) || (CREDIT_NAME.matches(text) && text.length < 28))
+            if (!credit) break
+            cut++
+        }
+        if (cut < 3 || cut > lines.size - 4 || cut * 100 > lines.size * 40) return lines
+        return lines.subList(cut, lines.size)
+    }
+
     @JvmStatic
     fun parse(body: String): List<LyricLine> {
         // 先走多格式解析（QRC/KRC/YRC/TTML 有逐字与内嵌翻译），
         // 识别不出来再回落到原来的 LRC 兼容链路
         LyricFormats.parseAuto(body)?.let { doc ->
-            val lines = doc.toLyricLines(0)
+            val lines = stripCredits(doc.toLyricLines(0))
             if (lines.isNotEmpty()) return lines
         }
         // lyrics-core throws on lyrics it cannot make sense of - EnhancedLrcParser's

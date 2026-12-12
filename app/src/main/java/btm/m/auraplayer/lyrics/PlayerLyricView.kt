@@ -164,6 +164,8 @@ class PlayerLyricView(context: Context) : View(context) {
     private val transition = LyricTransition()
     private val words = LyricWordRenderer()
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    /** 每行最近生成的任意档遮罩：距离档切换时先拿它顶上，别让这一帧退化成清晰字形。 */
+    private val lastMask = HashMap<Int, Bitmap>()
     private val masks = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
@@ -446,8 +448,13 @@ class PlayerLyricView(context: Context) : View(context) {
                 built to prepared
             }
             if (gen != generation) return@launch
-            source = lines; rows = built; masks.evictAll(); pending.clear()
-            prepared.forEach { (key, bitmap) -> masks.put(key, bitmap) }
+            // 不要 evictAll：逐字行滚动会重建 rows，清空后遮罩要异步重算，
+            // 那一瞬间整屏没有模糊（观感是"全局模糊闪一下消失"）。LRU 自己会淘汰。
+            source = lines; rows = built; pending.clear(); lastMask.clear()
+            prepared.forEach { (key, bitmap) ->
+            masks.put(key, bitmap)
+            key.substringBefore(':').toIntOrNull()?.let { lastMask[it] = bitmap }
+        }
             maskBlend.reset(prepared.keys)
             builtWidth = targetWidth; builtMode = mode; builtScale = scale; builtBgScale = bgScale
             builtLineSpacing = spacing; builtHorizontalInsetDp = insetDp; builtLyricTheme = activeTheme; builtSmartWrap = wrapOn
@@ -825,7 +832,11 @@ class PlayerLyricView(context: Context) : View(context) {
     private fun blurred(index: Int, distance: Int): Bitmap? {
         val key = "$index:$distance"
         masks.get(key)?.let { return it }
-        if (!pending.add(key)) return null
+        // 滚动时每行的 focusDistance 都在变，新档位要等异步重建；那一两帧该行会退化成完全
+        // 清晰，整屏看上去就是「模糊闪一下」。距离只差一档的遮罩模糊半径相近，先顶上去。
+        val neighbor = if (distance > 2) distance - 1 else distance + 1
+        val fallback = masks.get("$index:$neighbor") ?: lastMask[index]
+        if (!pending.add(key)) return fallback
         val gen = generation; val row = rows[index]; val owner = scope ?: return null
         // Clone on the UI thread. The live TextPaint alpha/shader is changed during onDraw;
         // reading it from a worker can produce different mask brightness on adjacent frames.
@@ -835,9 +846,11 @@ class PlayerLyricView(context: Context) : View(context) {
             val bitmap = withContext(Dispatchers.Default) {
                 buildDepthMask(snapshot, distance, mode)
             }
-            if (gen == generation) { pending.remove(key); masks.put(key, bitmap); invalidate() }
+            if (gen == generation) {
+                pending.remove(key); masks.put(key, bitmap); lastMask[index] = bitmap; invalidate()
+            }
         }
-        return null
+        return fallback
     }
 
     /** Worker-owned paints for both first-viewport preparation and later cache misses. */

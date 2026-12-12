@@ -17,6 +17,7 @@ object LyriconBridge {
 
     private var provider: LyriconProvider? = null
     private var lastSongKey: String? = null
+    private var lastLyricsSignature: String = ""
     private var lastPlaying: Boolean? = null
     private val lastPositionAt = AtomicLong(0L)
 
@@ -39,6 +40,7 @@ object LyriconBridge {
     /** 清空当前歌曲（停止播放/切换来源时） */
     fun clear() {
         lastSongKey = null
+        lastLyricsSignature = ""
         lastPlaying = null
         runCatching { provider?.player?.setSong(null) }
     }
@@ -46,8 +48,13 @@ object LyriconBridge {
     /** 同步当前歌曲与歌词；同一 key 只推送一次 */
     fun song(key: String, name: String, artist: String, duration: Long, lines: List<LyricLine>) {
         val player = provider?.player ?: return
-        if (key == lastSongKey) return
+        // 只按歌曲 key 去重会把"先到行级、后到逐字"挡回去：同一首歌的逐字版本永远推不出去，
+        // 词幕就停在逐行。内容指纹（行数 / 逐字行数 / 首末行文本）变化时允许重推。
+        val signature = lines.size.toString() + "/" + lines.count { it.hasWords() } + "/" +
+            (lines.firstOrNull()?.text ?: "") + "/" + (lines.lastOrNull()?.text ?: "")
+        if (key == lastSongKey && signature == lastLyricsSignature) return
         lastSongKey = key
+        lastLyricsSignature = signature
         runCatching {
             player.setSong(
                 Song(

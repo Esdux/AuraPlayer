@@ -144,8 +144,10 @@ object CrossTranslation {
                 // KRC contenttype=1 常是另一份原文：按文种判掉，只留真正的译文。
                 val entries = other.filter { !it.translation.isNullOrBlank() && translates(it) }
                 if (entries.isEmpty()) continue
-                // 这一份自己也得有足够多的译文行，否则正文对上了也没东西可借。
-                if (entries.size * 100 < other.size * MIN_COVERAGE_PERCENT) continue
+                // 主源整份没译文时不要用「其他源译文占比」卡：那个门槛是给"只缺一部分"用的，
+                // 遇到双语 LRC 只有副歌带译、或译文轨比正文短的情况会直接把可用的一份判死
+                // （生活革命 PEDRO.：KRC 只有原文逐字，网易云有译却借不过来）。
+                if (!lacking && entries.size * 100 < other.size * MIN_COVERAGE_PERCENT) continue
                 val score = scoreOf(candidate.source, payload, other, song.duration)
                 // 「其他源得分高于主源」：主源整份没译文时（lacking）不论分数都借；
                 // 主源只缺一部分时，分数不如主源的另一份不动，避免用低分源盖掉手头的副轨。
@@ -243,9 +245,9 @@ object CrossTranslation {
     /** 这份「译文」确实是译文：与原文不同文种，且不是原文的重复。 */
     private fun translates(line: LyricLine): Boolean {
         val text = line.translation ?: return false
-        val a = script(line.text)
-        val b = script(text)
-        return a != Script.NONE && b != Script.NONE && a != b
+        val a = LyricParse.scriptOf(line.text)
+        val b = LyricParse.scriptOf(text)
+        return a != 0 && b != 0 && a != b
     }
 
     private enum class Script { HAN, KANA, HANGUL, LATIN, NONE }
@@ -264,13 +266,15 @@ object CrossTranslation {
                 in 0x0041..0x005A, in 0x0061..0x007A -> latin++
             }
         }
-        val best = maxOf(han, kana, hangul, latin)
+        // 日文常被汉字数量压过（"生活革命"这类标题基本全汉字），按字数取多数会把日文判成中文，
+        // 于是「日文原文 + 中文译文」被当成同文种整份丢弃：酷狗 KRC 逐字 + 网易云译文的组合永远合不上。
+        // 假名/谚文只要出现就优先认定自己的文种。
         return when {
-            best == 0 -> Script.NONE
-            best == han -> Script.HAN
-            best == kana -> Script.KANA
-            best == hangul -> Script.HANGUL
-            else -> Script.LATIN
+            kana > 0 && kana * 4 >= han -> Script.KANA
+            hangul > 0 -> Script.HANGUL
+            han > 0 -> Script.HAN
+            latin > 0 -> Script.LATIN
+            else -> Script.NONE
         }
     }
 

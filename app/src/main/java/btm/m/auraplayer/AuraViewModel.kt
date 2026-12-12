@@ -162,6 +162,28 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private var audioJob: Job? = null
     var audioFormat by mutableStateOf<androidx.media3.common.Format?>(null); private set
     var lyrics by mutableStateOf<List<btm.m.auraplayer.lyrics.LyricLine>>(emptyList()); private set
+
+    /** 「手动匹配歌词」那行的副标题：当前实际生效的来源与粒度，而不是笼统的"自动检索"。 */
+    fun lyricSourceSummary(): String {
+        val label = when (lyricRepository.primaryLyricSource()) {
+            "kugou" -> tr("lyric_source_kugou", "酷狗")
+            "netease" -> tr("lyric_source_netease", "网易云")
+            "qq" -> tr("lyric_source_qq", "QQ 音乐")
+            "kuwo" -> tr("lyric_source_kuwo", "酷我")
+            "cache" -> tr("lyric_source_cache", "缓存")
+            "local" -> tr("lyric_source_local", "本地")
+            "online" -> tr("lyric_source_online", "在线")
+            "manual" -> tr("lyric_source_manual", "手动指定")
+            else -> tr("manual_lyric_match_summary", "自动检索")
+        }
+        val timed = lyrics.any { it.hasWords() }
+        // 有确定的文件格式就直接报格式（KRC/QRC/TTML/LRC），比笼统的「逐字」信息量大。
+        val format = lyricRepository.primaryLyricFormat()
+        val grain = format.ifEmpty {
+            tr(if (timed) "lyric_grain_word" else "lyric_grain_line", if (timed) "逐字" else "逐行")
+        }
+        return label + " · " + grain
+    }
     var lyricShareInitialIndex by mutableIntStateOf(-1); private set
     fun prepareLyricShare(index: Int) { lyricShareInitialIndex = index }
     var lyricsLoading by mutableStateOf(false); private set

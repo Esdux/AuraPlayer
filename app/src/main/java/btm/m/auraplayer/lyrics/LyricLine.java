@@ -91,7 +91,8 @@ public final class LyricLine {
         return n;
     }
 
-    boolean hasWords() {
+    /** Word timing present. Public so callers outside the lyrics package (view model, menu summary) can ask. */
+    public boolean hasWords() {
         return sylStart != null;
     }
 

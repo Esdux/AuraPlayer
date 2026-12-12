@@ -33,7 +33,10 @@ internal class LyricMaskBlend {
 
     fun amount(key: String, ready: Boolean, dt: Float): Float {
         if (!ready) { amounts.remove(key); return 0f }
-        val previous = amounts[key] ?: 0f
+        // 遮罩到位就直接上满：从 0 渐入会让刚换行那十几帧保持清晰，「滚动时整屏模糊消失一下」
+        // 正是它造成的。位图本身就是模糊版，直接混上去不会跳变。
+        val previous = amounts[key]
+        if (previous == null) return 1f.also { amounts[key] = 1f }
         val next = LyricMotion.approach(previous, 1f, dt.coerceIn(0f, .05f), .10f)
         return (if (next > .995f) 1f else next).also { amounts[key] = it }
     }

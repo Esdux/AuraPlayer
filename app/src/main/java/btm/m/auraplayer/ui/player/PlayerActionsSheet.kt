@@ -211,7 +211,7 @@ internal fun PlayerActionsSheet(model: AuraViewModel, show: Boolean, menuBackdro
                     tr("manual_lyric_match", "手动匹配歌词"),
                     lyricOverride?.let { entry ->
                         ManualLyricSource.of(entry.source).label + " · " + entry.title
-                    } ?: tr("manual_lyric_match_summary", "自动检索"),
+                    } ?: model.lyricSourceSummary(),
                     position = SheetItemPosition.SINGLE,
                 ) { lyricMatchOpen = true }
             }
