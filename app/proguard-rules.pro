@@ -17,3 +17,9 @@
 -dontwarn javax.imageio.stream.ImageOutputStream
 -dontwarn javax.swing.filechooser.FileFilter
 -dontwarn sun.security.action.GetPropertyAction
+
+# Mochi 0.3.0 references MaterialKolor 4.x DynamicScheme; 6.1.0 moved it to
+# com.materialkolor.dynamiccolor. Only MochiColorSchemeKt.buildScheme (the default
+# scheme path, unused when colors are supplied via toMochiColors) touches it.
+-dontwarn com.materialkolor.scheme.DynamicScheme
+-dontwarn com.materialkolor.scheme.DynamicScheme$Platform
