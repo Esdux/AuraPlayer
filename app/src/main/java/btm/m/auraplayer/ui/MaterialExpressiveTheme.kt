@@ -109,6 +109,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -134,9 +135,10 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.TextStyles
@@ -546,8 +548,17 @@ internal fun ProvideAuraAppTheme(
         AuraColorStyle(mode = settings.colorExtractionMode, palette = settings.palette)
     }
     val colorTransitionMs = if (previewColor != null) THEME_COLOR_PREVIEW_MS else THEME_COLOR_TRANSITION_MS
+    val systemDensity = LocalDensity.current
+    val uiScale = settings.uiScale
+    val density = remember(systemDensity, uiScale) {
+        if (uiScale == 1f) systemDensity else Density(systemDensity.density * uiScale, systemDensity.fontScale)
+    }
     CompositionLocalProvider(
+        LocalDensity provides density,
         LocalAdvancedMaterialEnabled provides !settings.disableAdvancedMaterial,
+        LocalAppGlassMaterial provides settings.appGlassMaterial,
+        LocalLiquidGlassVersion provides settings.liquidGlassVersion,
+        LocalGlobalMaterialParameters provides rememberGlobalMaterialParameters(),
         LocalAdaptIrregularCovers provides settings.adaptIrregularCovers,
         LocalAuraColorStyle provides colorStyle,
     ) {
@@ -801,11 +812,12 @@ internal fun MaterialExpressivePreferenceRow(
     title: String,
     summary: String? = null,
     enabled: Boolean = true,
+    startAction: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = {
         val scheme = rememberActiveExpressiveScheme()
         Image(
-            imageVector = MiuixIcons.Basic.ArrowRight,
+            imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
             contentDescription = null,
             modifier = Modifier.size(18.dp),
             colorFilter = ColorFilter.tint(scheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)),
@@ -823,6 +835,10 @@ internal fun MaterialExpressivePreferenceRow(
             .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (startAction != null) {
+            startAction()
+            Spacer(Modifier.width(11.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -854,6 +870,7 @@ internal fun MaterialExpressiveSwitch(
 ) {
     val scheme = rememberActiveExpressiveScheme()
     val alpha = if (enabled) 1f else .38f
+    val hdrPeakGain = if (enabled && checked) LocalHdrControlPeakGain.current else 1f
     val trackColor by animateColorAsState(
         targetValue = if (checked) scheme.primary else scheme.surfaceContainerHighest,
         animationSpec = m3ExpressiveEffectsSpring(),
@@ -890,7 +907,7 @@ internal fun MaterialExpressiveSwitch(
             .size(trackWidth, trackHeight)
             .alpha(alpha)
             .clip(CircleShape)
-            .background(trackColor)
+            .background(trackColor.hdrHighlight(hdrPeakGain))
             .then(
                 if (checked) Modifier else Modifier.border(2.dp, borderColor, CircleShape)
             ),
@@ -905,7 +922,7 @@ internal fun MaterialExpressiveSwitch(
                 .offset { androidx.compose.ui.unit.IntOffset(offsetPx.roundToInt(), 0) }
                 .size(thumbSize)
                 .clip(CircleShape)
-                .background(thumbColor),
+                .background(thumbColor.hdrHighlight(hdrPeakGain)),
             contentAlignment = Alignment.Center,
         ) {
             if (checked) {
@@ -1287,7 +1304,7 @@ internal fun MaterialExpressiveNavigationBar(
                 val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
                 if (target != latestSelected) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     latestTabs[target].onClick()
                 }
             },
@@ -1307,7 +1324,7 @@ internal fun MaterialExpressiveNavigationBar(
                     val target = (pos.x / slot).toInt().coerceIn(0, tabCount - 1)
                     animateToValue(target.toFloat())
                     if (target != latestSelected) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         latestTabs[target].onClick()
                     }
                 }
@@ -1382,7 +1399,7 @@ internal fun MaterialExpressiveNavigationBar(
                         .fillMaxHeight()
                         .clickable(interactionSource = null, indication = null, role = Role.Tab) {
                             if (index != latestSelected) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                                 dragAnimation.animateToValue(index.toFloat())
                                 latestTabs[index].onClick()
                             }
@@ -1564,13 +1581,13 @@ internal fun MaterialExpressiveSearchButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            icon ?: MiuixIcons.Regular.Search,
+            icon ?: MiuixIcons.Symbol.Search.toImageVector(),
             if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
             Modifier.size(23.dp).graphicsLayer { alpha = 1f - closeProgress },
             tint = contentColor,
         )
         Icon(
-            MiuixIcons.Regular.Close,
+            MiuixIcons.Symbol.Close1.toImageVector(),
             if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
             Modifier.size(23.dp).graphicsLayer { alpha = closeProgress },
             tint = contentColor,

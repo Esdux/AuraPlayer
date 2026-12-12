@@ -28,52 +28,42 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.min
-import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlin.math.tan
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.R
 import btm.m.auraplayer.data.NeteaseChartCatalog
 import btm.m.auraplayer.data.NeteaseChartGroup
 import btm.m.auraplayer.data.NeteaseChartItem
-import btm.m.auraplayer.data.NeteaseChartSource
+import btm.m.auraplayer.data.NeteaseChartTrackPreview
+import btm.m.auraplayer.data.QqChart
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -82,6 +72,15 @@ internal fun chartGroupTitle(group: NeteaseChartGroup): String = when (group) {
     NeteaseChartGroup.GENRE -> tr("charts_group_genre", "曲风榜")
     NeteaseChartGroup.GLOBAL -> tr("charts_group_global", "全球榜")
     NeteaseChartGroup.LANGUAGE -> tr("charts_group_language", "语种榜")
+}
+
+@Composable
+internal fun qqChartGroupTitle(title: String): String = when (title) {
+    "巅峰榜" -> tr("qq_charts_peak", "巅峰榜")
+    "地区榜" -> tr("qq_charts_regional", "地区榜")
+    "特色榜" -> tr("qq_charts_featured", "特色榜")
+    "全球榜" -> tr("charts_group_global", "全球榜")
+    else -> title
 }
 
 @Composable
@@ -95,11 +94,47 @@ private fun chartFrequencyText(raw: String): String = when (raw.trim()) {
     else -> raw.trim()
 }
 
-/** Horizontally scrolling 4-chart strip displayed on the NetEase home page. */
+
+internal data class CloudChartCard(
+    val stableKey: String,
+    val title: String,
+    val artwork: String,
+    val updateFrequency: String,
+    val tracks: List<NeteaseChartTrackPreview>,
+    val accentHex: Long,
+    val open: () -> Unit,
+    val play: () -> Unit,
+    val styleBadge: String = "",
+    val topSongArtwork: String = "",
+    val usesTopSongCover: Boolean = false,
+)
+
+@Composable
+internal fun NeteaseChartItem.toChartCard(model: AuraViewModel): CloudChartCard {
+    val title = chartItemTitle(this)
+    return CloudChartCard(
+        stableKey, title, artwork, updateFrequency.ifBlank { spec.defaultFrequency }, tracks, spec.accentHex,
+        open = { model.openCloudChart(this, title) }, play = { model.playCloudChart(this, title) },
+        styleBadge = spec.styleBadge, topSongArtwork = topSongArtwork,
+        usesTopSongCover = NeteaseChartCatalog.usesTopSongCoverCard(spec),
+    )
+}
+
+internal fun QqChart.toChartCard(model: AuraViewModel) = CloudChartCard(
+    playlist.id.toString(), playlist.name, playlist.artwork, frequency, tracks, accentHex,
+    open = { model.openQqChart(this) }, play = { model.playQqChart(this) },
+)
+
+private data class CloudChartGroup(
+    val key: String,
+    val title: String,
+    val charts: List<CloudChartCard>,
+    val featured: Boolean = false,
+)
+
 @Composable
 internal fun CloudHomeChartsRow(
-    charts: List<NeteaseChartItem>,
-    model: AuraViewModel,
+    charts: List<CloudChartCard>,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     bannerTheme: HomeBannerTheme? = null,
     isBlurBg: Boolean = false,
@@ -111,7 +146,6 @@ internal fun CloudHomeChartsRow(
         items(charts, key = { it.stableKey }) { chart ->
             CloudHomeChartCard(
                 chart = chart,
-                model = model,
                 bannerTheme = bannerTheme,
                 isBlurBg = isBlurBg,
             )
@@ -121,13 +155,12 @@ internal fun CloudHomeChartsRow(
 
 @Composable
 private fun CloudHomeChartCard(
-    chart: NeteaseChartItem,
-    model: AuraViewModel,
+    chart: CloudChartCard,
     bannerTheme: HomeBannerTheme? = null,
     isBlurBg: Boolean = false,
 ) {
-    val title = chartItemTitle(chart)
-    val frequency = chartFrequencyText(chart.updateFrequency.ifBlank { chart.spec.defaultFrequency })
+    val title = chart.title
+    val frequency = chartFrequencyText(chart.updateFrequency)
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val customTheme = bannerTheme?.takeIf { it.isCustom }
     val artworkTheme = if (customTheme == null && chart.artwork.isNotBlank()) {
@@ -135,7 +168,7 @@ private fun CloudHomeChartCard(
     } else null
     val accentColor = customTheme?.accent
         ?: artworkTheme?.accent
-        ?: Color(chart.spec.accentHex)
+        ?: Color(chart.accentHex)
     val baseSurface = when {
         customTheme != null -> if (isBlurBg) {
             customTheme.cardContainer.copy(alpha = if (dark) 0.72f else 0.78f)
@@ -162,7 +195,7 @@ private fun CloudHomeChartCard(
         insideMargin = PaddingValues(13.dp),
         colors = CardDefaults.defaultColors(color = tintedSurface),
         showIndication = true,
-        onClick = { model.openCloudChart(chart, title) },
+        onClick = chart.open,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -203,7 +236,7 @@ private fun CloudHomeChartCard(
                     .height(30.dp)
                     .clip(CircleShape)
                     .background(playBg)
-                    .clickable { model.playCloudChart(chart, title) },
+                    .clickable(onClick = chart.play),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
@@ -283,45 +316,44 @@ private fun CloudHomeChartCard(
     }
 }
 
-/** Secondary full rankings page displaying all 4 categorized NetEase chart sections. */
+
 @Composable
 internal fun CloudChartsPage(
     model: AuraViewModel,
     padding: PaddingValues,
     selectedTab: Int,
+    isQq: Boolean = false,
 ) {
-    LaunchedEffect(model.account?.userId) {
-        model.refreshCloudCharts()
+    val qqGroups = model.qqCharts
+    val groups = if (isQq) qqGroups.mapIndexed { index, group ->
+        CloudChartGroup("qq_$index", qqChartGroupTitle(group.title), group.charts.map { it.toChartCard(model) }, featured = index == 0)
+    } else NeteaseChartGroup.entries.map { group ->
+        val charts = model.cloudChartsByGroup[group] ?: NeteaseChartCatalog.specsByGroup[group].orEmpty().map { NeteaseChartItem(it) }
+        CloudChartGroup(group.name, chartGroupTitle(group), charts.map { it.toChartCard(model) }, group == NeteaseChartGroup.FEATURED)
     }
+    val failed = if (isQq) model.qqChartsFailed else model.cloudChartsFailed
+    val loading = if (isQq) model.qqChartsLoading else model.cloudChartsLoading
+    val userId = if (isQq) model.qqAccount?.userId else model.account?.userId
+    fun refresh(force: Boolean) {
+        if (isQq) model.refreshQqCharts(force) else model.refreshCloudCharts(force)
+    }
+    LaunchedEffect(isQq, userId, model.app.qqEndpoint) { refresh(false) }
+
     val pullToRefreshState = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
     LaunchedEffect(isRefreshing) {
         if (!isRefreshing) return@LaunchedEffect
         val start = System.currentTimeMillis()
         try {
-            model.refreshCloudCharts(force = true)
+            refresh(true)
+            snapshotFlow { if (isQq) model.qqChartsLoading else model.cloudChartsLoading }.first { !it }
             val elapsed = System.currentTimeMillis() - start
             if (elapsed < 320L) delay(320L - elapsed)
         } finally {
             isRefreshing = false
         }
     }
-
-    val visibleGroups = remember(selectedTab) {
-        when (selectedTab) {
-            1 -> listOf(NeteaseChartGroup.FEATURED)
-            2 -> listOf(NeteaseChartGroup.GENRE)
-            3 -> listOf(NeteaseChartGroup.GLOBAL)
-            4 -> listOf(NeteaseChartGroup.LANGUAGE)
-            else -> listOf(
-                NeteaseChartGroup.FEATURED,
-                NeteaseChartGroup.GENRE,
-                NeteaseChartGroup.GLOBAL,
-                NeteaseChartGroup.LANGUAGE,
-            )
-        }
-    }
-    val chartsByGroup = model.cloudChartsByGroup
+    val visibleGroups = groups.getOrNull(selectedTab.coerceAtMost(groups.size) - 1)?.let { listOf(it) } ?: groups
 
     PullToRefresh(
         isRefreshing = isRefreshing,
@@ -345,28 +377,25 @@ internal fun CloudChartsPage(
                 contentPadding = padding,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (model.cloudChartsFailed && chartsByGroup.values.flatten().none { it.artwork.isNotBlank() }) {
+                if (groups.isEmpty() && loading || failed && groups.none { group -> group.charts.any { it.artwork.isNotBlank() } }) {
                     item("charts_error") {
-                        CloudPagingFooter(model.cloudChartsLoading, true) {
-                            model.refreshCloudCharts(force = true)
-                        }
+                        CloudPagingFooter(loading, failed) { refresh(true) }
                     }
                 }
                 visibleGroups.forEachIndexed { groupIndex, group ->
-                    val charts = chartsByGroup[group]
-                        ?: NeteaseChartCatalog.specsByGroup[group].orEmpty().map { NeteaseChartItem(it) }
-                    item("header_${group.name}") {
+                    val charts = group.charts
+                    item("header_${group.key}") {
                         CloudChartGroupHeader(
-                            title = chartGroupTitle(group),
+                            title = group.title,
                             count = charts.size,
                             topSpacing = if (groupIndex == 0) 2.dp else 8.dp,
                         )
                     }
-                    if (group == NeteaseChartGroup.FEATURED) {
+                    if (group.featured) {
                         val flagship = charts.take(4)
                         val secondary = charts.drop(4)
                         items(flagship, key = { "flagship_${it.stableKey}" }) { chart ->
-                            CloudChartFeaturedCard(chart = chart, model = model)
+                            CloudChartFeaturedCard(chart = chart)
                         }
                         if (secondary.isNotEmpty()) {
                             val rows = secondary.chunked(columns)
@@ -374,17 +403,15 @@ internal fun CloudChartsPage(
                                 CloudChartGridRow(
                                     items = rows[rowIndex],
                                     columns = columns,
-                                    model = model,
                                 )
                             }
                         }
                     } else {
                         val rows = charts.chunked(columns)
-                        items(rows.indices.toList(), key = { "${group.name}_grid_$it" }) { rowIndex ->
+                        items(rows.indices.toList(), key = { "${group.key}_grid_$it" }) { rowIndex ->
                             CloudChartGridRow(
                                 items = rows[rowIndex],
                                 columns = columns,
-                                model = model,
                             )
                         }
                     }
@@ -443,14 +470,13 @@ private fun CloudChartGroupHeader(
 
 @Composable
 private fun CloudChartFeaturedCard(
-    chart: NeteaseChartItem,
-    model: AuraViewModel,
+    chart: CloudChartCard,
 ) {
-    val title = chartItemTitle(chart)
-    val frequency = chartFrequencyText(chart.updateFrequency.ifBlank { chart.spec.defaultFrequency })
+    val title = chart.title
+    val frequency = chartFrequencyText(chart.updateFrequency)
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val artworkTheme = if (chart.artwork.isNotBlank()) rememberHomeBannerTheme(chart.artwork).takeIf { it.isCustom } else null
-    val accentColor = artworkTheme?.accent ?: Color(chart.spec.accentHex)
+    val accentColor = artworkTheme?.accent ?: Color(chart.accentHex)
     val baseSurface = when (LocalAppUiStyle.current) {
         AppUiStyle.MATERIAL -> rememberActiveExpressiveScheme().surfaceContainerLow
         AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().card)
@@ -465,7 +491,7 @@ private fun CloudChartFeaturedCard(
         insideMargin = PaddingValues(13.dp),
         colors = CardDefaults.defaultColors(color = cardColor),
         showIndication = true,
-        onClick = { model.openCloudChart(chart, title) },
+        onClick = chart.open,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -489,14 +515,14 @@ private fun CloudChartFeaturedCard(
                 }
                 val playShape = SmoothRoundedCornerShape(10.dp)
                 val playBg = if (LocalAdvancedMaterialEnabled.current) {
-                    Modifier.drawPlainBackdrop(
+                    Modifier.drawAppGlassPlainBackdrop(
                         backdrop = thumbBackdrop,
                         shape = { playShape },
                         effects = {
                             vibrancy()
-                            backdropBlur(12.dp.toPx())
+                            materialBlur(12.dp.toPx(), it)
                         },
-                        onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.24f)) },
+                        onDrawSurface = { drawRect(Color.Black.copy(alpha = it.alpha(.24f))) },
                     )
                 } else {
                     Modifier.background(Color.Black.copy(alpha = 0.50f), playShape)
@@ -508,7 +534,7 @@ private fun CloudChartFeaturedCard(
                         .size(28.dp)
                         .clip(playShape)
                         .then(playBg)
-                        .clickable { model.playCloudChart(chart, title) },
+                        .clickable(onClick = chart.play),
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
@@ -590,7 +616,7 @@ private fun CloudChartFeaturedCard(
                 }
             }
             Image(
-                imageVector = MiuixIcons.Regular.ChevronForward,
+                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 colorFilter = ColorFilter.tint(summaryColor.copy(alpha = 0.65f)),
@@ -601,9 +627,8 @@ private fun CloudChartFeaturedCard(
 
 @Composable
 private fun CloudChartGridRow(
-    items: List<NeteaseChartItem>,
+    items: List<CloudChartCard>,
     columns: Int,
-    model: AuraViewModel,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -612,7 +637,7 @@ private fun CloudChartGridRow(
         items.forEach { chart ->
             CloudChartGridCard(
                 chart = chart,
-                model = model,
+
                 modifier = Modifier.weight(1f),
             )
         }
@@ -624,14 +649,13 @@ private fun CloudChartGridRow(
 
 @Composable
 private fun CloudChartGridCard(
-    chart: NeteaseChartItem,
-    model: AuraViewModel,
+    chart: CloudChartCard,
     modifier: Modifier = Modifier,
 ) {
-    val title = chartItemTitle(chart)
-    val frequency = chartFrequencyText(chart.updateFrequency.ifBlank { chart.spec.defaultFrequency })
+    val title = chart.title
+    val frequency = chartFrequencyText(chart.updateFrequency)
     val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
-    val accentColor = Color(chart.spec.accentHex)
+    val accentColor = Color(chart.accentHex)
     val baseSurface = when (LocalAppUiStyle.current) {
         AppUiStyle.MATERIAL -> rememberActiveExpressiveScheme().surfaceContainerLow
         AppUiStyle.ONE -> Color(rememberActiveOneUiPalette().card)
@@ -639,7 +663,7 @@ private fun CloudChartGridCard(
     }
     val cardColor = lerp(baseSurface, accentColor, if (dark) 0.06f else 0.035f)
     val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    val usesTopSongCover = NeteaseChartCatalog.usesTopSongCoverCard(chart.spec)
+    val usesTopSongCover = chart.usesTopSongCover
     val coverUri = if (usesTopSongCover) {
         chart.topSongArtwork.ifBlank { chart.artwork }
     } else {
@@ -658,7 +682,7 @@ private fun CloudChartGridCard(
         insideMargin = PaddingValues(10.dp),
         colors = CardDefaults.defaultColors(color = cardColor),
         showIndication = true,
-        onClick = { model.openCloudChart(chart, title) },
+        onClick = chart.open,
     ) {
         val coverShape = SmoothRoundedCornerShape(14.dp)
         val tagBackdrop = rememberLayerBackdrop {
@@ -684,14 +708,14 @@ private fun CloudChartGridCard(
             if (frequency.isNotBlank()) {
                 val pillShape = RoundedCornerShape(999.dp)
                 val pillBg = if (LocalAdvancedMaterialEnabled.current) {
-                    Modifier.drawPlainBackdrop(
+                    Modifier.drawAppGlassPlainBackdrop(
                         backdrop = tagBackdrop,
                         shape = { pillShape },
                         effects = {
                             vibrancy()
-                            backdropBlur(12.dp.toPx())
+                            materialBlur(12.dp.toPx(), it)
                         },
-                        onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.24f)) },
+                        onDrawSurface = { drawRect(Color.Black.copy(alpha = it.alpha(.24f))) },
                     )
                 } else {
                     Modifier.background(Color.Black.copy(alpha = 0.46f), pillShape)
@@ -715,14 +739,14 @@ private fun CloudChartGridCard(
             }
             val playShape = SmoothRoundedCornerShape(12.dp)
             val playBg = if (LocalAdvancedMaterialEnabled.current) {
-                Modifier.drawPlainBackdrop(
+                Modifier.drawAppGlassPlainBackdrop(
                     backdrop = tagBackdrop,
                     shape = { playShape },
                     effects = {
                         vibrancy()
-                        backdropBlur(12.dp.toPx())
+                        materialBlur(12.dp.toPx(), it)
                     },
-                    onDrawSurface = { drawRect(Color.Black.copy(alpha = 0.24f)) },
+                    onDrawSurface = { drawRect(Color.Black.copy(alpha = it.alpha(.24f))) },
                 )
             } else {
                 Modifier.background(Color.Black.copy(alpha = 0.48f), playShape)
@@ -734,7 +758,7 @@ private fun CloudChartGridCard(
                     .size(34.dp)
                     .clip(playShape)
                     .then(playBg)
-                    .clickable { model.playCloudChart(chart, title) },
+                    .clickable(onClick = chart.play),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
@@ -773,14 +797,14 @@ private fun CloudChartGridCard(
 
 @Composable
 private fun CloudChartArtwork(
-    chart: NeteaseChartItem,
+    chart: CloudChartCard,
     title: String,
     artworkUri: String,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
     showEditorialOverlay: Boolean = false,
 ) {
-    val accent = Color(chart.spec.accentHex)
+    val accent = Color(chart.accentHex)
     val deep = lerp(accent, Color(0xFF0E1118), 0.52f)
     val bright = lerp(accent, Color.White, 0.16f)
     val shape = SmoothRoundedCornerShape(cornerRadius)
@@ -817,9 +841,9 @@ private fun CloudChartArtwork(
                         .padding(start = 10.dp, end = 48.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    if (chart.spec.styleBadge.isNotBlank()) {
+                    if (chart.styleBadge.isNotBlank()) {
                         Text(
-                            text = chart.spec.styleBadge,
+                            text = chart.styleBadge,
                             color = Color.White.copy(alpha = 0.84f),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -844,9 +868,9 @@ private fun CloudChartArtwork(
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (chart.spec.styleBadge.isNotBlank()) {
+                if (chart.styleBadge.isNotBlank()) {
                     Text(
-                        text = chart.spec.styleBadge,
+                        text = chart.styleBadge,
                         color = Color.White.copy(alpha = 0.78f),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -864,83 +888,5 @@ private fun CloudChartArtwork(
                 )
             }
         }
-    }
-}
-
-/**
- * Continuous iOS-style squircle rectangle using Figma's 60% corner smoothing geometry.
- */
-private data class SmoothRoundedCornerShape(
-    val cornerRadius: Dp,
-    val smoothing: Float = 0.6f,
-) : Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Outline {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return Outline.Rectangle(Rect.Zero)
-
-        val maxEdge = min(w, h) * 0.5f
-        val r = with(density) { cornerRadius.toPx() }.coerceIn(0f, maxEdge)
-        if (r <= 0f) return Outline.Rectangle(Rect(0f, 0f, w, h))
-
-        val s = smoothing.coerceIn(0f, 1f)
-        val p = min((1f + s) * r, maxEdge)
-        val ratio = if (r > maxEdge * 0.5f) {
-            val pct = (r - maxEdge * 0.5f) / (maxEdge * 0.5f)
-            1f - s * (1f - pct)
-        } else {
-            1f - s
-        }
-        val betaDeg = 90f * ratio
-        val alphaDeg = (90f - betaDeg) * 0.5f
-        val alphaRad = alphaDeg.toDouble() * PI / 180.0
-        val betaRad = betaDeg.toDouble() * PI / 180.0
-
-        val p3ToP4 = r.toDouble() * tan(alphaRad * 0.5)
-        val arcProj = sin(betaRad * 0.5) * r.toDouble() * sqrt(2.0)
-        val c = (p3ToP4 * cos(alphaRad)).toFloat()
-        val d = (p3ToP4 * sin(alphaRad)).toFloat()
-        val b = ((p.toDouble() - arcProj - c - d) / 3.0).coerceAtLeast(0.0).toFloat()
-        val a = 2f * b
-        val bezierSpan = p - a - b - c
-        val diam = 2f * r
-
-        val path = Path().apply {
-            moveTo(p, 0f)
-            lineTo(w - p, 0f)
-
-            // Top-right corner
-            cubicTo(w - (p - a), 0f, w - (p - a - b), 0f, w - bezierSpan, d)
-            arcTo(Rect(w - diam, 0f, w, diam), 270f + alphaDeg, betaDeg, forceMoveTo = false)
-            cubicTo(w, p - a - b, w, p - a, w, p)
-
-            lineTo(w, h - p)
-
-            // Bottom-right corner
-            cubicTo(w, h - (p - a), w, h - (p - a - b), w - d, h - bezierSpan)
-            arcTo(Rect(w - diam, h - diam, w, h), alphaDeg, betaDeg, forceMoveTo = false)
-            cubicTo(w - (p - a - b), h, w - (p - a), h, w - p, h)
-
-            lineTo(p, h)
-
-            // Bottom-left corner
-            cubicTo(p - a, h, p - a - b, h, bezierSpan, h - d)
-            arcTo(Rect(0f, h - diam, diam, h), 90f + alphaDeg, betaDeg, forceMoveTo = false)
-            cubicTo(0f, h - (p - a - b), 0f, h - (p - a), 0f, h - p)
-
-            lineTo(0f, p)
-
-            // Top-left corner
-            cubicTo(0f, p - a, 0f, p - a - b, d, bezierSpan)
-            arcTo(Rect(0f, 0f, diam, diam), 180f + alphaDeg, betaDeg, forceMoveTo = false)
-            cubicTo(p - a - b, 0f, p - a, 0f, p, 0f)
-
-            close()
-        }
-        return Outline.Generic(path)
     }
 }

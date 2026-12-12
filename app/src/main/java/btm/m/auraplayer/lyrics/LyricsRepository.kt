@@ -38,6 +38,9 @@ class LyricsRepository(
     private val context: Context,
     private val llmConfigProvider: () -> LlmTranslationConfig = { LlmTranslationConfig() },
     private val llmApiKeyProvider: () -> String = { "" },
+    private val preferEmbeddedLyricsProvider: () -> Boolean = { true },
+    private val lyricLibraryProvider: () -> LyricLibraryStore? = { null },
+    private val preferLyricLibraryProvider: () -> Boolean = { true },
 ) {
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
@@ -80,19 +83,23 @@ class LyricsRepository(
         }
     }.getOrDefault("")
 
+    internal fun updateResolvedLyrics(songKey: String, resolved: ResolvedLyrics) {
+        synchronized(cache) { cache[songKey] = resolved }
+    }
+
     fun invalidate(songKey: String) {
-        cache.remove(songKey)
+        synchronized(cache) { cache.remove(songKey) }
         runCatching { diskCacheFile(songKey).delete() }
     }
     fun clear() {
-        cache.clear()
+        synchronized(cache) { cache.clear() }
         runCatching { diskCacheDir.listFiles().orEmpty().filter(File::isFile).forEach { it.delete() } }
     }
 
     fun lyrics(song: Song): Flow<List<LyricLine>> = resolveLyrics(song).map { it.select(LyricTranslationSource.LLM) }
 
     fun resolveLyrics(song: Song): Flow<ResolvedLyrics> = flow {
-        cache[song.key]?.let { emit(it); return@flow }
+        synchronized(cache) { cache[song.key] }?.let { emit(it); return@flow }
         // 手动匹配过的那首：覆盖表里指定的来源与 ID 优先，取不到才落回下面的自动竞速。
         val manual = withContext(Dispatchers.IO) { ManualLyricOverrideStore.of(context).get(song.key) }
         if (manual != null) {
@@ -100,19 +107,38 @@ class LyricsRepository(
             if (manualLines.isNotEmpty()) {
                 primarySource = "manual"
                 primaryScore = -1
+                primaryFormat = ""
                 val resolved = ResolvedLyrics(primaryLines = manualLines)
-                cache[song.key] = resolved
+                updateResolvedLyrics(song.key, resolved)
                 if (song.cloud) withContext(Dispatchers.IO) { writeDiskLyrics(song.key, manualLines) }
                 emit(resolved)
                 return@flow
             }
         }
-        var own = withContext(Dispatchers.IO) {
-            if (song.cloud) readDiskLyrics(song.key) else local(song)
+        val preferLibrary = preferLyricLibraryProvider()
+        val libraryLines = if (preferLibrary) {
+            withContext(Dispatchers.IO) { lyricLibraryProvider()?.lookup(song.title, song.artist).orEmpty() }
+        } else {
+            emptyList()
         }
-        primarySource = if (song.cloud) "cache" else "local"
+        var own = if (libraryLines.isNotEmpty()) {
+            libraryLines
+        } else {
+            withContext(Dispatchers.IO) {
+                if (song.cloud) readDiskLyrics(song.key) else local(song)
+            }
+        }
+        val fromLibrary = libraryLines.isNotEmpty()
+        val preferEmbedded = !song.cloud && preferEmbeddedLyricsProvider()
+        val fromCloudDiskCache = !fromLibrary && song.cloud && own.isNotEmpty()
+        // 来源标签跟着实际取到的那份走：歌词库 / 云端磁盘缓存 / 本地内嵌。
+        primarySource = when {
+            fromLibrary -> "library"
+            song.cloud -> "cache"
+            else -> "local"
+        }
         primaryScore = -1
-        val fromCloudDiskCache = song.cloud && own.isNotEmpty()
+        primaryFormat = ""
         var llmVersion: List<LyricLine>? = null
         var networkVersion: List<LyricLine>? = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
 
@@ -125,8 +151,8 @@ class LyricsRepository(
         suspend fun publish(persistCloud: Boolean = false) {
             val resolved = snapshot()
             if (own.isNotEmpty()) {
-                cache[song.key] = resolved
-                if (persistCloud && song.cloud) {
+                updateResolvedLyrics(song.key, resolved)
+                if (persistCloud && song.cloud && !fromLibrary) {
                     withContext(Dispatchers.IO) { writeDiskLyrics(song.key, own) }
                 }
             }
@@ -146,7 +172,7 @@ class LyricsRepository(
             publish(persistCloud = song.cloud)
         }
         if (own.isNotEmpty()) publish()
-        if (fromCloudDiskCache) {
+        if (fromLibrary || fromCloudDiskCache || (preferEmbedded && own.isNotEmpty())) {
             val llmConfig = llmConfigProvider()
             val llmApiKey = llmApiKeyProvider()
             if (llmConfig.enabled && !LlmLyricLanguageSupport.isSameLanguage(llmConfig, own)) {
@@ -232,7 +258,7 @@ class LyricsRepository(
                     OnlineLyrics.ask(source, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty()
                 } }
             }
-            var rank = if (own.isEmpty()) Int.MAX_VALUE else -1
+            var rank = if (own.isEmpty() || !preferEmbedded) Int.MAX_VALUE else -1
             var grace: Answer? = null
             val overallDeadline = android.os.SystemClock.uptimeMillis() + 8000L
             var deadline = overallDeadline
@@ -294,6 +320,16 @@ class LyricsRepository(
                             publish()
                             break
                         }
+                    }
+                }
+                if (own.isEmpty() && !preferLibrary) {
+                    val fallbackLibrary = withContext(Dispatchers.IO) {
+                        lyricLibraryProvider()?.lookup(song.title, song.artist).orEmpty()
+                    }
+                    if (fallbackLibrary.isNotEmpty()) {
+                        own = fallbackLibrary
+                        networkVersion = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
+                        publish()
                     }
                 }
                 if (own.isNotEmpty()) {
@@ -415,30 +451,45 @@ class LyricsRepository(
         }
     }
 
+    internal fun matchLocalLyrics(song: Song, matches: (String) -> Boolean): String? {
+        if (song.cloud) return null
+        fun snippet(lines: List<LyricLine>): String? = lines.firstNotNullOfOrNull { line ->
+            listOfNotNull(line.text, line.translation, line.roma, line.bg?.text).firstOrNull(matches)
+        }
+
+        return snippet(embeddedLocalLyrics(song, copyWhenMissingLyrics = false))
+            ?: snippet(sidecarLyrics(song))
+            ?: snippet(lyricLibraryProvider()?.lookup(song.title, song.artist).orEmpty())
+    }
+
     private fun local(song: Song): List<LyricLine> {
         if (song.cloud) return emptyList()
-        val embedded = runCatching { btm.m.auraplayer.tags.LocalAudioTags.embeddedLyrics(context, song) }.getOrDefault("")
-        if (embedded.isNotBlank()) {
-            val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(embedded))
-            if (parsed.isNotEmpty()) return parsed
-        }
+        return embeddedLocalLyrics(song).ifEmpty { sidecarLyrics(song) }
+    }
+
+    private fun embeddedLocalLyrics(song: Song, copyWhenMissingLyrics: Boolean = true): List<LyricLine> {
+        val embedded = runCatching {
+            btm.m.auraplayer.tags.LocalAudioTags.embeddedLyrics(context, song, copyWhenMissingLyrics)
+        }.getOrDefault("")
+        return if (embedded.isBlank()) emptyList() else LyricParse.splitInlineTranslations(LyricParse.parse(embedded))
+    }
+
+    private fun sidecarLyrics(song: Song): List<LyricLine> {
         return runCatching {
             val uri = Uri.parse(song.uri)
-            val resolver = context.contentResolver
-            val columns = arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATA)
-            resolver.query(uri, columns, null, null, null)?.use { cursor ->
-                if (!cursor.moveToFirst()) return@use emptyList<LyricLine>()
-                val path = cursor.getString(1).orEmpty()
-                for (extension in listOf("ttml", "yrc", "lrc")) {
-                    val file = File(path.substringBeforeLast('.') + ".$extension")
-                    // Scoped storage may not expose sidecars; then continue with the catalogue.
-                    if (file.isFile && file.canRead() && file.length() <= 1024 * 1024) {
-                        val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(file.readText()))
-                        if (parsed.isNotEmpty()) return@use parsed
-                    }
+            val path = if (uri.scheme == "file") uri.path else context.contentResolver
+                .query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-                emptyList()
-            }.orEmpty()
+            if (path.isNullOrBlank()) return@runCatching emptyList()
+            for (extension in listOf("ttml", "yrc", "lrc")) {
+                val file = File(path.substringBeforeLast('.') + ".$extension")
+                if (file.isFile && file.canRead() && file.length() <= 1024 * 1024) {
+                    val parsed = LyricParse.splitInlineTranslations(LyricParse.parse(file.readText()))
+                    if (parsed.isNotEmpty()) return@runCatching parsed
+                }
+            }
+            emptyList()
         }.getOrDefault(emptyList())
     }
 }

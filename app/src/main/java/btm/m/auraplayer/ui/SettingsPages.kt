@@ -8,65 +8,493 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.data.BottomNavigationTab
 import btm.m.auraplayer.data.CloudAccount
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
+import btm.m.auraplayer.data.AppGlassMaterial
+import btm.m.auraplayer.data.LiquidGlassVersion
+import btm.m.auraplayer.data.SettingsIconFamily
+import btm.m.auraplayer.data.SettingsIconStyle
 import btm.m.auraplayer.data.homeContentSources
+import btm.m.auraplayer.ui.navigation.NavigationMaterialSettings
+import btm.m.auraplayer.ui.navigation.NavigationStyle
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Audio
+import top.yukonga.miuix.kmp.icon.symbol.Camera1
+import top.yukonga.miuix.kmp.icon.symbol.CloudFill
+import top.yukonga.miuix.kmp.icon.symbol.Financial
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.MyDevice
+import top.yukonga.miuix.kmp.icon.symbol.PptNotes
+import top.yukonga.miuix.kmp.icon.symbol.RearScreen
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.SharedMembers
+import top.yukonga.miuix.kmp.icon.symbol.Sidebar
+import top.yukonga.miuix.kmp.icon.symbol.SoundWave
+import top.yukonga.miuix.kmp.icon.symbol.Theme
+import top.yukonga.miuix.kmp.icon.symbol.Update
+import top.yukonga.miuix.kmp.icon.symbol.WeatherForecastPlay
+import top.yukonga.miuix.kmp.icon.symbol.Widget
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.Text as MochiText
+import ui.feice.mochi.icons.MochiIconStyle
+import ui.feice.mochi.icons.MochiIonicon
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.theme.MochiTheme
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) -> Unit) {
+fun SettingsPage(
+    model: AuraViewModel,
+    padding: PaddingValues,
+    open: (String) -> Unit,
+    searchQuery: String = "",
+    searchExpanded: Boolean = false,
+    onDismissSearch: () -> Unit = {},
+) {
     val value = model.settings.value
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Group(tr("appearance", "外观")) {
-                Preference(tr("theme_color", "主题与颜色")) { open("theme") }
-                val navOptions = listOf(
-                    tr("nav_hyper", "HyperOS 悬浮导航栏"),
-                    tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
-                    tr("nav_liquid", "液态玻璃导航栏"),
-                    tr("nav_material", "Material 导航栏"),
-                    tr("nav_one", "One UI 导航栏"),
-                )
-                val navValues = listOf("hyper_os_floating", "harmony_os_floating", "liquid_glass", "material", "one")
-                GlassDropdownPreference(tr("navigation_style", "底部导航栏样式"),
-                    navOptions,
-                    navValues.indexOf(value.navigation).coerceAtLeast(0),
-                    backdrop = LocalToolbarBackdrop.current) { index -> model.updateSettings { it.copy(navigation = navValues[index]) } }
-                BlurAnimatedVisibility(visible = value.navigation !in setOf("material", "one"), label = "nav-material-setting") {
-                    Preference(tr("nav_material_title", "底部导航栏材质参数调整")) { open("navigation_material") }
+    val widgetState by model.app.desktopWidget.state.collectAsState()
+    val llmState by model.app.llmTranslation.state.collectAsState()
+    val cutoutRingState by model.app.cutoutRing.state.collectAsState()
+    val rearScreenSupported = remember { btm.m.auraplayer.rear.RearScreenDevice.isSupported() }
+    val filtering = searchQuery.isNotBlank()
+    val searchActive = filtering || searchExpanded
+    val listState = rememberLazyListState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val highlightController = LocalSettingsHighlight.current
+    LaunchedEffect(searchQuery) { listState.scrollToItem(0) }
+    if (!filtering) {
+        HandleSettingsHighlightScroll(listState) { targetId ->
+            when (targetId) {
+                "appearance_settings" -> 0
+                else -> null
+            }
+        }
+    }
+
+    val matchedByCategory = if (filtering) {
+        val entries = buildSettingsSearchEntries(
+            settings = value,
+            widgetState = widgetState,
+            llmState = llmState,
+            cutoutRingState = cutoutRingState,
+            rearScreenSupported = rearScreenSupported,
+        )
+        val matched = filterSettingsSearchEntries(entries, searchQuery)
+        SettingsSearchCategory.entries.mapNotNull { category ->
+            val items = matched.filter { it.category == category }
+            if (items.isEmpty()) null else category to items
+        }
+    } else {
+        emptyList()
+    }
+
+    LazyColumn(
+        pageContentModifier().let { if (searchActive) it.imePadding() else it },
+        state = listState,
+        contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (filtering) {
+            if (matchedByCategory.isEmpty()) {
+                item(key = "settings_search_empty") {
+                    SeamlessCard(
+                        Modifier.fillMaxWidth(),
+                        cornerRadius = 26.dp,
+                        insideMargin = PaddingValues(horizontal = 24.dp, vertical = 32.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                contentDescription = null,
+                                modifier = Modifier.size(36.dp),
+                                tint = MiuixTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = tr("settings_search_empty_title", "未找到相关设置"),
+                                style = MiuixTheme.textStyles.title3,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = tr("settings_search_empty_summary", "试试更换关键词，例如“主题”“歌词”“音频”"),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
                 }
-                SliderPreference(tr("nav_vertical_offset", "底部导航栏垂直偏移"), value.navigationOffsetDp.toFloat(),
+            } else {
+                matchedByCategory.forEach { (category, entries) ->
+                    item(key = "settings_search_group_${category.name}") {
+                        Group(settingsSearchCategoryTitle(category)) {
+                            entries.forEach { entry ->
+                                Preference(
+                                    title = entry.title,
+                                    summary = formatSettingsSearchSummary(entry),
+                                ) {
+                                    keyboard?.hide()
+                                    when (val target = entry.target) {
+                                        is SettingsSearchTarget.Inline -> {
+                                            highlightController?.request(entry.id)
+                                            onDismissSearch()
+                                        }
+                                        is SettingsSearchTarget.Route -> {
+                                            highlightController?.request(entry.id)
+                                            open(target.route)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+        val iconStyle = value.settingsIconStyle
+        val useMochiIcons = value.settingsIconFamily == SettingsIconFamily.IOS
+        val dynamicColor = value.dynamicColorEnabled
+        fun iconSlot(icon: ImageVector?, color: Color, mochiIcon: String? = null): (@Composable () -> Unit)? =
+            if (iconStyle == SettingsIconStyle.NONE) {
+                null
+            } else {
+                {
+                    SettingsEntryIcon(
+                        icon = icon,
+                        mochiIcon = mochiIcon.takeIf { useMochiIcons || icon == null },
+                        tint = color,
+                        style = iconStyle,
+                        dynamicColorEnabled = dynamicColor,
+                    )
+                }
+            }
+        val hyperBlue = Color(0xFF3480FC)
+        val hyperGreen = Color(0xFF1CCC38)
+        val hyperPurple = Color(0xFF7464FC)
+        val hyperRed = Color(0xFFFC3430)
+        val hyperYellow = Color(0xFFFCB810)
+        val hyperGray = Color(0xFF8C9CAC)
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                SettingsHighlightItem("appearance_settings") {
+                    Preference(
+                        title = tr("appearance", "外观"),
+                        startAction = iconSlot(MiuixIcons.Symbol.Theme.toImageVector(), hyperPurple, "color-palette"),
+                    ) { open("appearance_settings") }
+                }
+            }
+        }
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
+                    Preference(
+                        title = tr("cloud", "云端"),
+                        startAction = iconSlot(MiuixIcons.Symbol.CloudFill.toImageVector(), hyperBlue, "cloud"),
+                    ) { open("cloud_settings") }
+                }
+                Preference(
+                    title = tr("local", "本地"),
+                    startAction = iconSlot(MiuixIcons.Symbol.MyDevice.toImageVector(), hyperGreen, "phone-portrait"),
+                ) { open("local_settings") }
+                Preference(
+                    title = tr("category_search_title", "搜索"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Search.toImageVector(), hyperYellow, "search-circle"),
+                ) { open("search_settings") }
+                Preference(
+                    title = tr("home_sidebar", "首页侧边栏"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Sidebar.toImageVector(), hyperPurple, "journal"),
+                ) { open("home_sidebar_settings") }
+                Preference(
+                    title = tr("artist_and_album", "艺术家与专辑"),
+                    startAction = iconSlot(MiuixIcons.Symbol.SharedMembers.toImageVector(), hyperRed, "people-circle"),
+                ) { open("artist_album_settings") }
+            }
+        }
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                Preference(
+                    title = tr("now_playing_page", "正在播放界面"),
+                    startAction = iconSlot(MiuixIcons.Symbol.WeatherForecastPlay.toImageVector(), hyperPurple, "play-circle"),
+                ) { open("now_playing_settings") }
+                Preference(
+                    title = tr("lyrics", "歌词"),
+                    startAction = iconSlot(MiuixIcons.Symbol.PptNotes.toImageVector(), hyperBlue, "text"),
+                ) { open("lyrics_settings") }
+                Preference(
+                    title = tr("audio_settings", "音频"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Audio.toImageVector(), hyperRed, "musical-notes"),
+                ) { open("audio_settings") }
+                Preference(
+                    title = tr("audio_effects", "音效"),
+                    startAction = iconSlot(MiuixIcons.Symbol.SoundWave.toImageVector(), hyperGreen, "volume-medium"),
+                ) { open("audio_effects") }
+            }
+        }
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                Preference(
+                    title = tr("desktop_widgets", "桌面小部件"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Widget.toImageVector(), hyperBlue, "copy"),
+                ) { open("desktop_widget_settings") }
+                Preference(
+                    title = tr("cutout_ring", "挖孔光环"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Camera1.toImageVector(), hyperYellow, "disc"),
+                ) { open("cutout_ring") }
+                if (rearScreenSupported) {
+                    Preference(
+                        title = tr("rear_screen", "背屏"),
+                        startAction = iconSlot(MiuixIcons.Symbol.RearScreen.toImageVector(), hyperGreen),
+                    ) { open("rear_screen") }
+                }
+            }
+        }
+        item {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
+                Preference(
+                    title = tr("other", "其他"),
+                    startAction = iconSlot(null, hyperGray, "ellipsis-horizontal-circle"),
+                ) { open("other_settings") }
+                Preference(
+                    title = tr("software_update", "软件更新"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Update.toImageVector(), hyperBlue, "arrow-up-circle"),
+                ) { open("software_update") }
+                Preference(
+                    title = tr("about", "关于"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Info.toImageVector(), hyperGray, "information-circle"),
+                ) { open("about") }
+                Preference(
+                    title = tr("donate", "捐赠"),
+                    startAction = iconSlot(MiuixIcons.Symbol.Financial.toImageVector(), hyperYellow, "wallet"),
+                ) { open("donate") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsEntryIcon(
+    icon: ImageVector?,
+    mochiIcon: String?,
+    tint: Color,
+    style: SettingsIconStyle,
+    dynamicColorEnabled: Boolean,
+) {
+    val scheme = MiuixTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.5f
+    val accent = if (dynamicColorEnabled) scheme.primary else tint
+    val glyphOnFilled = if (dynamicColorEnabled && accent.luminance() > 0.62f) scheme.onPrimary else Color.White
+
+    @Composable
+    fun Glyph(size: Dp, color: Color) {
+        if (mochiIcon != null) {
+            MochiIonicon(mochiIcon, style = MochiIconStyle.Filled, tint = color, size = size)
+        } else if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(size), tint = color)
+        }
+    }
+
+    @Composable
+    fun FilledBadge(shape: Shape) {
+        Box(
+            modifier = Modifier
+                .padding(end = 4.dp)
+                .size(29.dp)
+                .clip(shape)
+                .background(accent),
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(18.dp, glyphOnFilled)
+        }
+    }
+
+    when (style) {
+        SettingsIconStyle.NONE -> Unit
+        SettingsIconStyle.ELEMENT -> {
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(22.dp, accent)
+            }
+        }
+        SettingsIconStyle.ROUNDED -> FilledBadge(RoundedCornerShape(9.dp))
+        SettingsIconStyle.CIRCLE -> FilledBadge(CircleShape)
+        SettingsIconStyle.HOLLOW -> {
+            val badgeShape = RoundedCornerShape(9.dp)
+            Box(
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(29.dp)
+                    .clip(badgeShape)
+                    .background(accent.copy(alpha = if (dark) 0.16f else 0.10f))
+                    .border(width = 1.dp, color = accent.copy(alpha = 0.55f), shape = badgeShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(18.dp, accent)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
+    val value = model.settings.value
+    val highlightId = when (key) {
+        InlineSettingKey.APP_GLASS_MATERIAL -> "app_glass_material"
+        InlineSettingKey.LIQUID_GLASS_VERSION -> "liquid_glass_version"
+        InlineSettingKey.SETTINGS_ICON_FAMILY -> "settings_icon_family"
+        InlineSettingKey.SETTINGS_ICON_STYLE -> "settings_icon_style"
+        InlineSettingKey.NAVIGATION_STYLE -> "navigation_style"
+        InlineSettingKey.NAV_VERTICAL_OFFSET -> "nav_vertical_offset"
+        InlineSettingKey.NAVIGATION_LABELS -> "navigation_labels"
+        InlineSettingKey.PREDICTIVE_BACK -> "predictive_back"
+        InlineSettingKey.BACK_MAXIMUM -> "back_maximum"
+        InlineSettingKey.ADAPT_IRREGULAR_COVERS -> "adapt_irregular_covers"
+        InlineSettingKey.BOTTOM_NAVIGATION_CONTENT -> "bottom_navigation_content"
+        InlineSettingKey.DISABLE_CLOUD -> "disable_cloud"
+        InlineSettingKey.SELECT_LANGUAGE -> "select_language"
+    }
+    SettingsHighlightItem(highlightId) {
+        when (key) {
+            InlineSettingKey.APP_GLASS_MATERIAL -> {
+                GlassDropdownPreference(
+                    tr("app_glass_material", "材质"),
+                    AppGlassMaterial.entries.map { it.label() },
+                    value.appGlassMaterial.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(appGlassMaterial = AppGlassMaterial.entries[index]) } }
+            }
+            InlineSettingKey.LIQUID_GLASS_VERSION -> {
+                GlassDropdownPreference(
+                    tr("liquid_glass_version", "Liquid Glass 版本"),
+                    LiquidGlassVersion.entries.map { it.number.toString() },
+                    value.liquidGlassVersion.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(liquidGlassVersion = LiquidGlassVersion.entries[index]) } }
+            }
+            InlineSettingKey.SETTINGS_ICON_FAMILY -> {
+                GlassDropdownPreference(
+                    tr("settings_icon_family", "设置首页图标风格"),
+                    listOf(tr("settings_icon_family_hyper_os", "HyperOS"), tr("settings_icon_family_ios", "iOS")),
+                    value.settingsIconFamily.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(settingsIconFamily = SettingsIconFamily.entries[index]) } }
+            }
+            InlineSettingKey.SETTINGS_ICON_STYLE -> {
+                GlassDropdownPreference(
+                    tr("settings_icon_style", "设置首页图标样式"),
+                    listOf(
+                        tr("settings_icon_style_none", "不显示"),
+                        tr("settings_icon_style_element", "元素"),
+                        tr("settings_icon_style_rounded", "圆角"),
+                        tr("settings_icon_style_circle", "圆形"),
+                        tr("settings_icon_style_hollow", "镂空"),
+                    ),
+                    value.settingsIconStyle.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index -> model.updateSettings { it.copy(settingsIconStyle = SettingsIconStyle.entries[index]) } }
+            }
+            InlineSettingKey.NAVIGATION_STYLE -> {
+                val navOptions = listOf(
+                    NavigationStyle.HYPER_OS_FLOATING to tr("nav_hyper", "HyperOS 悬浮导航栏"),
+                    NavigationStyle.SOFT_GLASS to tr("nav_soft_glass", "柔光玻璃导航栏"),
+                    NavigationStyle.HYPER_OS to tr("nav_hyper_glass", "HyperOS 底部导航栏"),
+                    NavigationStyle.HARMONY_OS_FLOATING to tr("nav_harmony", "HarmonyOS 悬浮导航栏"),
+                    NavigationStyle.LIQUID_GLASS to tr("nav_liquid", "液态玻璃导航栏"),
+                    NavigationStyle.MATERIAL to tr("nav_material", "Material 导航栏"),
+                    NavigationStyle.ONE to tr("nav_one", "One UI 导航栏"),
+                )
+                val navigation = NavigationStyle.fromPreference(value.navigation)
+                GlassDropdownPreference(
+                    tr("navigation_style", "底部导航栏样式"),
+                    navOptions.map { it.second },
+                    navOptions.indexOfFirst { it.first == navigation },
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    model.updateSettings { it.copy(navigation = navOptions[index].first.preferenceValue) }
+                }
+            }
+            InlineSettingKey.NAV_VERTICAL_OFFSET -> {
+                SliderPreference(
+                    tr("nav_vertical_offset", "底部导航栏垂直偏移"),
+                    value.navigationOffsetDp.toFloat(),
                     NAVIGATION_OFFSET_DP_RANGE.first.toFloat()..NAVIGATION_OFFSET_DP_RANGE.last.toFloat(),
-                    "${value.navigationOffsetDp} dp", steps = NAVIGATION_OFFSET_DP_RANGE.last - NAVIGATION_OFFSET_DP_RANGE.first - 1,
-                    defaultValue = 0f, centerValue = 0f) { offset ->
+                    "${value.navigationOffsetDp} dp",
+                    steps = NAVIGATION_OFFSET_DP_RANGE.last - NAVIGATION_OFFSET_DP_RANGE.first - 1,
+                    defaultValue = 0f,
+                    centerValue = 0f,
+                ) { offset ->
                     model.updateSettings { it.copy(navigationOffsetDp = offset.roundToInt()) }
                 }
-                GlassDropdownPreference(tr("navigation_labels", "底部导航栏标签显示方式"),
+            }
+            InlineSettingKey.NAVIGATION_LABELS -> {
+                GlassDropdownPreference(
+                    tr("navigation_labels", "底部导航栏标签显示方式"),
                     listOf(tr("icons_and_text", "图标和文本"), tr("icons_only", "仅图标"), tr("text_only", "仅文本")),
-                    listOf("icon_and_text", "icon_only", "text_only").indexOf(value.labels).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
+                    listOf("icon_and_text", "icon_only", "text_only").indexOf(value.labels).coerceAtLeast(0),
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
                     model.updateSettings { it.copy(labels = listOf("icon_and_text", "icon_only", "text_only")[index]) }
                 }
-                SwitchPreference(tr("predictive_back", "预测性返回动画"), checked = value.predictive, onCheckedChange = { checked -> model.updateSettings { it.copy(predictive = checked) } })
-                SliderPreference(tr("back_maximum", "预测性返回动画最大进度"), value.maxBackProgress, .1f..1f,
-                    "${(value.maxBackProgress * 100).roundToInt()}%", value.predictive, steps = 89, defaultValue = .9f) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
+            }
+            InlineSettingKey.PREDICTIVE_BACK -> {
+                SwitchPreference(
+                    tr("predictive_back", "预测性返回动画"),
+                    checked = value.predictive,
+                    onCheckedChange = { checked -> model.updateSettings { it.copy(predictive = checked) } },
+                )
+            }
+            InlineSettingKey.BACK_MAXIMUM -> {
+                SliderPreference(
+                    tr("back_maximum", "预测性返回动画最大进度"),
+                    value.maxBackProgress,
+                    .1f..1f,
+                    "${(value.maxBackProgress * 100).roundToInt()}%",
+                    value.predictive,
+                    steps = 89,
+                    defaultValue = .9f,
+                ) { progress -> model.updateSettings { it.copy(maxBackProgress = progress) } }
+            }
+            InlineSettingKey.ADAPT_IRREGULAR_COVERS -> {
                 SwitchPreference(
                     title = tr("adapt_irregular_covers", "适配不规则封面"),
                     summary = tr("adapt_irregular_covers_summary", "非 1:1 比例的封面将按原图比例自适应容器尺寸，不再强制裁剪为正方形"),
@@ -74,108 +502,133 @@ fun SettingsPage(model: AuraViewModel, padding: PaddingValues, open: (String) ->
                     onCheckedChange = { checked -> model.updateSettings { it.copy(adaptIrregularCovers = checked) } },
                 )
             }
-        }
-        item {
-            Group(tr("features", "功能")) {
-                SwitchPreference(tr("disable_cloud", "关闭所有云端功能"),
+            InlineSettingKey.BOTTOM_NAVIGATION_CONTENT -> {
+                val tabs = BottomNavigationTab.entries
+                val tabLabels = tabs.map { bottomNavigationTabLabel(it) }
+                val selectedTabs = tabs.filter { it in value.bottomNavigationTabs }
+                GlassMultiSelectDropdownPreference(
+                    title = tr("bottom_navigation_content", "底部导航栏内容"),
+                    items = tabLabels,
+                    selectedIndices = selectedTabs.mapTo(mutableSetOf()) { it.ordinal },
+                    summaryText = selectedTabs.joinToString(" / ") { tabLabels[it.ordinal] },
+                    backdrop = LocalToolbarBackdrop.current,
+                    requireSelection = true,
+                ) { index ->
+                    val tab = tabs[index]
+                    val current = model.settings.value.bottomNavigationTabs
+                    val next = if (tab in current) current - tab else current + tab
+                    if (next.isNotEmpty()) model.updateSettings { it.copy(bottomNavigationTabs = next) }
+                }
+            }
+            InlineSettingKey.DISABLE_CLOUD -> {
+                SwitchPreference(
+                    tr("disable_cloud", "关闭所有云端功能"),
                     tr("disable_cloud_summary", "开启后隐藏并关闭网易云音乐、QQ音乐等所有云端功能，成为纯本地播放器"),
-                    checked = value.cloudDisabled, onCheckedChange = { checked -> model.updateSettings { it.copy(cloudDisabled = checked) } })
-                BlurAnimatedVisibility(visible = !value.cloudDisabled, label = "cloud-settings-entry") {
-                    Preference(tr("cloud", "云端")) { open("cloud_settings") }
-                }
-                Preference(tr("local", "本地")) { open("local_settings") }
-                Preference(tr("artist_and_album", "艺术家与专辑")) { open("artist_album_settings") }
-                GlassDropdownPreference(tr("select_language", "选择语言"), listOf(tr("chinese", "简体中文"), tr("english", "English")),
-                    if (value.language == "en") 1 else 0, backdrop = LocalToolbarBackdrop.current) { index ->
-                    model.updateSettings { it.copy(language = if (index == 0) "zh" else "en") }; I18n.language = model.settings.value.language
-                }
-                val llmState by model.app.llmTranslation.state.collectAsState()
-                Preference(
-                    tr("llm_translation", "大模型翻译"),
-                    summary = if (llmState.enabled) {
-                        llmState.activeModel().ifBlank { tr("llm_translation_enabled_summary", "使用兼容大模型智能翻译歌词") }
-                    } else null,
-                ) { open("llm_translation") }
+                    checked = value.cloudDisabled,
+                    onCheckedChange = { checked -> model.updateSettings { it.copy(cloudDisabled = checked) } },
+                )
             }
-        }
-        item {
-            Group(tr("playback", "播放")) {
-                Preference(tr("audio_effects", "音效")) { open("audio_effects") }
-                Preference(tr("now_playing_page", "正在播放界面")) { open("now_playing_settings") }
-                Preference(tr("audio_settings", "音频")) { open("audio_settings") }
-                val cutoutRingState by model.app.cutoutRing.state.collectAsState()
-                Preference(
-                    title = tr("cutout_ring", "挖孔光环"),
-                    summary = if (cutoutRingState.enabled) {
-                        when (cutoutRingState.content) {
-                            btm.m.auraplayer.data.CutoutRingContent.SONG_PROGRESS -> tr("cutout_ring_content_progress", "歌曲进度")
-                            btm.m.auraplayer.data.CutoutRingContent.VOLUME -> tr("cutout_ring_content_volume", "媒体音量")
-                            btm.m.auraplayer.data.CutoutRingContent.AUDIO_LEVEL -> tr("cutout_ring_content_audio_level", "音频律动")
-                            btm.m.auraplayer.data.CutoutRingContent.SLEEP_TIMER -> tr("cutout_ring_content_sleep_timer", "睡眠定时")
-                        }
-                    } else null,
-                ) { open("cutout_ring") }
-                if (btm.m.auraplayer.rear.RearScreenDevice.isSupported()) {
-                    Preference(tr("rear_screen", "背屏")) { open("rear_screen") }
+            InlineSettingKey.SELECT_LANGUAGE -> {
+                GlassDropdownPreference(
+                    tr("select_language", "选择语言"),
+                    listOf(tr("chinese", "简体中文"), tr("english", "English")),
+                    if (value.language == "en") 1 else 0,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    model.updateSettings { it.copy(language = if (index == 0) "zh" else "en") }
+                    I18n.language = model.settings.value.language
                 }
-            }
-        }
-        item {
-            Group(tr("information", "信息")) {
-                Preference(tr("about", "关于")) { open("about") }
-                Preference(tr("software_update", "软件更新")) { open("software_update") }
-                Preference(tr("donate", "捐赠")) { open("donate") }
             }
         }
     }
 }
 
 @Composable
-internal fun BlacklistDialog(model: AuraViewModel, close: () -> Unit) {
-    val context = LocalContext.current
+internal fun BlacklistSheet(model: AuraViewModel, close: () -> Unit) {
     var folders by remember { mutableStateOf(model.settings.value.blacklist) }
     var confirmClear by remember { mutableStateOf(false) }
-    var folderError by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(false) }
+    var folderError by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrDefault("")
-            val path = id.substringAfter(':', "")
-            val volume = id.substringBefore(':').let { if (it == "primary") "external_primary" else it.lowercase() }
-            if (path.isNotBlank() && uri.authority == "com.android.externalstorage.documents") {
-                folders = folders + "$volume:${LibraryFilter.normalize(path)}"
-                saved = false
-                folderError = ""
-            } else folderError = tr("unsupported_folder", "请选择手机或存储卡中的音乐文件夹")
+        if (uri == null) return@rememberLauncherForActivityResult
+        val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrDefault("")
+        val path = id.substringAfter(':', "")
+        val volume = id.substringBefore(':').let { if (it == "primary") "external_primary" else it.lowercase() }
+        folderError = path.isBlank() || uri.authority != "com.android.externalstorage.documents"
+        if (!folderError) {
+            folders = folders + ("$volume:" + LibraryFilter.normalize(path))
         }
     }
-    WindowDialog(true, title = tr("blacklist", "黑名单"), summary = tr("blacklist_summary", "媒体库中将会隐藏黑名单文件夹中的内容"),
-        titleTextAlign = TextAlign.Start, summaryTextAlign = TextAlign.Start, onDismissRequest = close) {
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
-            if (folders.isEmpty()) item { Text(tr("blacklist_empty", "尚未添加文件夹"), color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(vertical = 18.dp)) }
-            items(folders.sorted()) { folder ->
-                val volume = folder.substringBefore(':', "")
-                val path = folder.substringAfter(':', folder)
-                val storage = if (volume == "external_primary") tr("internal_storage", "内部存储") else tr("storage_card", "存储卡")
-                BasicComponent(title = path, summary = storage, onClick = {}, endActions = {
-                    IconButton(onClick = { folders = folders - folder; saved = false }) { Text("×") }
-                })
+
+    AuraInputSheet(
+        show = true,
+        title = tr("blacklist", "黑名单"),
+        summary = tr("blacklist_summary", "媒体库中将会隐藏黑名单文件夹中的内容"),
+        onDismissRequest = close,
+        onConfirm = {
+            model.updateSettings { it.copy(blacklist = folders) }
+            close()
+        },
+        confirmLabel = tr("save", "保存"),
+        dismissEnabled = !confirmClear,
+        confirmEnabled = !confirmClear,
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MochiButton(
+                onClick = { picker.launch(null) },
+                modifier = Modifier.weight(1f),
+                style = MochiButtonStyle.Tonal,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            ) { MochiText(tr("add", "添加")) }
+            MochiButton(
+                onClick = { confirmClear = true },
+                modifier = Modifier.weight(1f),
+                enabled = folders.isNotEmpty(),
+                style = MochiButtonStyle.Tonal,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            ) { MochiText(tr("clear", "清空")) }
+        }
+        if (folderError) {
+            MochiText(
+                tr("unsupported_folder", "请选择手机或存储卡中的音乐文件夹"),
+                color = MochiTheme.colorScheme.error,
+                style = MochiTheme.textStyles.bodyMedium,
+            )
+        }
+        if (folders.isEmpty()) {
+            MochiText(
+                tr("blacklist_empty", "尚未添加文件夹"),
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                style = MochiTheme.textStyles.bodyMedium,
+            )
+        } else {
+            AuraSheetListCard {
+                for (folder in folders.sorted()) key(folder) {
+                    val volume = folder.substringBefore(':', "")
+                    val storage = if (volume == "external_primary") tr("internal_storage", "内部存储") else tr("storage_card", "存储卡")
+                    MochiSheetListRow(
+                        title = folder.substringAfter(':', folder),
+                        subtitle = storage,
+                        trailing = {
+                            MochiButton(
+                                onClick = { folders = folders - folder },
+                                style = MochiButtonStyle.Text,
+                                minHeight = 40.dp,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) { MochiText(tr("remove", "移除")) }
+                        },
+                    )
+                }
             }
         }
-        if (folderError.isNotBlank()) Text(folderError, color = MiuixTheme.colorScheme.error, style = MiuixTheme.textStyles.body2)
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton({ confirmClear = true }, Modifier.weight(1f), enabled = folders.isNotEmpty()) { Text(tr("clear", "清空")) }
-            GlassDialogButton({ picker.launch(null) }, Modifier.weight(1f)) { Text(tr("add", "添加")) }
-        }
-        GlassDialogButton({ model.updateSettings { it.copy(blacklist = folders) }; saved = true }, Modifier.fillMaxWidth().padding(top = 12.dp), colors = ButtonDefaults.buttonColorsPrimary()) {
-            Text(if (saved) tr("saved", "已保存") else tr("save", "保存"))
-        }
-        GlassDialogButton({ model.updateSettings { it.copy(blacklist = folders) }; close() }, Modifier.fillMaxWidth().padding(top = 10.dp)) { Text(tr("done", "完成")) }
-    }
-    WindowDialog(confirmClear, title = tr("clear_blacklist", "清空黑名单？"), summary = tr("clear_blacklist_summary", "保存后，这些文件夹中的音乐将重新出现在媒体库"), onDismissRequest = { confirmClear = false }) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton({ confirmClear = false }, Modifier.weight(1f)) { Text(tr("cancel", "取消")) }
-            GlassDialogButton({ folders = emptySet(); saved = false; confirmClear = false }, Modifier.weight(1f)) { Text(tr("clear", "清空")) }
+        AuraConfirmationDialog(
+            show = confirmClear,
+            title = tr("clear_blacklist", "清空黑名单？"),
+            summary = tr("clear_blacklist_summary", "保存后，这些文件夹中的音乐将重新出现在媒体库"),
+            confirmLabel = tr("clear", "清空"),
+            onDismissRequest = { confirmClear = false },
+            destructive = true,
+        ) {
+            folders = emptySet()
         }
     }
 }
@@ -186,24 +639,32 @@ fun ThemePage(model: AuraViewModel, padding: PaddingValues) {
     DisposableEffect(Unit) { onDispose { model.settings.previewColor = null } }
     val colorIds = listOf("system", "cover") + colorPresets.map { it.first } + "custom"
     val colorNames = listOf(tr("follow_system", "跟随系统"), tr("follow_cover", "跟随封面")) + colorPresets.map { tr("color_${it.first}", it.second) } + tr("custom", "自定义")
-    LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val listState = rememberLazyListState()
+    HandleSettingsHighlightScroll(listState) { targetId ->
+        when (targetId) {
+            "theme_interface_style", "disable_advanced_material" -> 0
+            "color_extraction_mode" -> 1
+            else -> null
+        }
+    }
+    LazyColumn(pageContentModifier(), state = listState, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Group(tr("theme", "主题")) {
                 val styleOptions = listOf(tr("style_hyper", "Hyper"), tr("style_material", "Material"), tr("style_one", "One"))
                 val styleValues = listOf("hyper", "material", "one")
-                GlassDropdownPreference(tr("interface_style", "界面风格"), styleOptions,
-                    styleValues.indexOf(value.uiStyle).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
-                    model.updateSettings { it.copy(uiStyle = styleValues[index]) }
+                SettingsHighlightItem("theme_interface_style") {
+                    GlassDropdownPreference(tr("interface_style", "界面风格"), styleOptions,
+                        styleValues.indexOf(value.uiStyle).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
+                        model.updateSettings { it.copy(uiStyle = styleValues[index]) }
+                    }
                 }
-                GlassDropdownPreference(tr("theme_mode", "主题模式"), listOf(tr("follow_system", "跟随系统"), tr("light_mode", "浅色模式"), tr("dark_mode", "深色模式")),
-                    listOf("system", "light", "dark").indexOf(value.theme).coerceAtLeast(0), backdrop = LocalToolbarBackdrop.current) { index ->
-                    model.updateSettings { it.copy(theme = listOf("system", "light", "dark")[index]) }
+                SettingsHighlightItem("disable_advanced_material") {
+                    SwitchPreference(
+                        tr("disable_advanced_material", "关闭高级材质"),
+                        tr("disable_advanced_material_summary", "开启后，玻璃、流光等高级材质（包括关于界面）自动回退为纯色"),
+                        value.disableAdvancedMaterial,
+                    ) { checked -> model.updateSettings { it.copy(disableAdvancedMaterial = checked) } }
                 }
-                SwitchPreference(
-                    tr("disable_advanced_material", "关闭高级材质"),
-                    tr("disable_advanced_material_summary", "开启后，玻璃、流光等高级材质（包括关于界面）自动回退为纯色"),
-                    value.disableAdvancedMaterial,
-                ) { checked -> model.updateSettings { it.copy(disableAdvancedMaterial = checked) } }
             }
         }
         item {
@@ -218,17 +679,19 @@ fun ThemePage(model: AuraViewModel, padding: PaddingValues) {
                     tr("color_extraction_oklab", "Oklab 颜色"),
                     tr("color_extraction_monet", "Monet 颜色"),
                 )
-                GlassDropdownPreference(
-                    tr("color_extraction_mode", "取色模式"),
-                    extractionLabels,
-                    extractionModes.indexOf(value.colorExtractionMode).coerceAtLeast(0),
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    val nextMode = extractionModes[index]
-                    if (nextMode == btm.m.auraplayer.data.ColorExtractionMode.OFF) {
-                        model.settings.previewColor = null
+                SettingsHighlightItem("color_extraction_mode") {
+                    GlassDropdownPreference(
+                        tr("color_extraction_mode", "取色模式"),
+                        extractionLabels,
+                        extractionModes.indexOf(value.colorExtractionMode).coerceAtLeast(0),
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        val nextMode = extractionModes[index]
+                        if (nextMode == btm.m.auraplayer.data.ColorExtractionMode.OFF) {
+                            model.settings.previewColor = null
+                        }
+                        model.updateSettings { it.copy(colorExtractionMode = nextMode) }
                     }
-                    model.updateSettings { it.copy(colorExtractionMode = nextMode) }
                 }
                 AnimatedVisibility(value.dynamicColorEnabled,
                     enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
@@ -260,7 +723,7 @@ fun ThemePage(model: AuraViewModel, padding: PaddingValues) {
             }
         }
         if (value.colorExtractionMode == btm.m.auraplayer.data.ColorExtractionMode.MONET && value.colorSpec == 1) item {
-            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                 Text(tr("spec_summary", "2025 规范适用于柔和彩调、中性、鲜艳和丰富表现，其余调色盘使用 2021 规范。"), style = MiuixTheme.textStyles.body2)
             }
         }
@@ -414,6 +877,12 @@ private fun LazyListScope.cloudGeneralItems(model: AuraViewModel) {
             ) { index ->
                 model.updateSettings { it.copy(homeContent = homeContentSources[index]) }
             }
+            SwitchPreference(
+                title = tr("cloud_show_vip_level", "显示账号 VIP 等级"),
+                summary = tr("cloud_show_vip_level_summary", "在云端页面显示黑胶 VIP / SVIP / 绿钻标识，关闭则显示 UID"),
+                checked = value.cloudShowVipLevel,
+                onCheckedChange = { enabled -> model.updateSettings { it.copy(cloudShowVipLevel = enabled) } },
+            )
         }
     }
     item(key = "cloud_general_cache") {
@@ -470,7 +939,7 @@ private fun LazyListScope.neteaseCloudItems(
 ) {
     val account = model.account
     if (account == null) item(key = "netease_official_login") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             Preference(tr("official_login", "网易云音乐官方登录"), tr("official_login_summary", "直接登录，无需配置服务器或 API 地址")) {
                 state.launchOfficialLogin()
             }
@@ -505,7 +974,7 @@ private fun LazyListScope.neteaseCloudItems(
         }
     }
     item(key = "netease_features") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             val neteaseQualityOptions = listOf(
                 btm.m.auraplayer.playback.StreamQuality.STANDARD,
                 btm.m.auraplayer.playback.StreamQuality.HIGHER,
@@ -549,6 +1018,12 @@ private fun LazyListScope.neteaseCloudItems(
                 checked = model.settings.value.neteaseShowVipBadge,
                 onCheckedChange = { enabled -> model.updateSettings { it.copy(neteaseShowVipBadge = enabled) } },
             )
+            SwitchPreference(
+                title = tr("netease_show_cloud_upload", "本地歌曲显示上传到音乐云盘选项"),
+                checked = model.showLocalCloudUpload,
+                enabled = model.cloudEnabled,
+                onCheckedChange = { enabled -> model.updateSettings { it.copy(neteaseShowCloudUpload = enabled) } },
+            )
         }
     }
     item(key = "netease_banner") {
@@ -557,12 +1032,12 @@ private fun LazyListScope.neteaseCloudItems(
         }
     }
     item(key = "netease_home_order") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             Preference(tr("home_section_order", "首页排序")) { open("home_order:netease") }
         }
     }
     item(key = "netease_advanced_toggle") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             Preference(tr("advanced_connection", "高级连接设置"), tr("advanced_connection_summary", "可选：使用自建 API 服务")) { state.advanced = !state.advanced }
         }
     }
@@ -592,7 +1067,7 @@ private fun LazyListScope.qqCloudItems(
 ) {
     val qqAccount = model.qqAccount
     if (qqAccount == null) item(key = "qq_official_login") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             Preference(tr("qq_official_login", "QQ音乐官方登录"), tr("qq_official_login_summary", "直接登录，无需配置服务器或 API 地址")) {
                 state.launchOfficialLogin(false)
             }
@@ -619,7 +1094,7 @@ private fun LazyListScope.qqCloudItems(
         }
     }
     item(key = "qq_features") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             val qqQualityOptions = listOf(
                 btm.m.auraplayer.playback.StreamQuality.STANDARD,
                 btm.m.auraplayer.playback.StreamQuality.HIGH,
@@ -659,12 +1134,12 @@ private fun LazyListScope.qqCloudItems(
         }
     }
     item(key = "qq_home_order") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             Preference(tr("home_section_order", "首页排序")) { open("home_order:qq") }
         }
     }
     item(key = "qq_advanced_toggle") {
-        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+        SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
             Preference(tr("advanced_connection", "高级连接设置"), tr("advanced_connection_summary", "可选：使用自建 API 服务")) { state.advanced = !state.advanced }
         }
     }

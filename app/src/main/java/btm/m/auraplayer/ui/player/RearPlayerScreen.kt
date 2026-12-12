@@ -96,6 +96,8 @@ import btm.m.auraplayer.ui.AppUiStyle
 import btm.m.auraplayer.ui.GlassToolbarIconButton
 import btm.m.auraplayer.ui.LocalAdaptIrregularCovers
 import btm.m.auraplayer.ui.LocalAppUiStyle
+import btm.m.auraplayer.ui.LocalHdrLyricPeakGain
+import btm.m.auraplayer.data.hdrCoverLabel
 import btm.m.auraplayer.ui.LocalToolbarBackdrop
 import btm.m.auraplayer.ui.fitCoverAspectRatio
 import btm.m.auraplayer.ui.rememberCoverAspectRatio
@@ -105,7 +107,8 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
 import kotlin.math.roundToInt
@@ -195,7 +198,7 @@ fun RearPlayerScreen(
         resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> expressiveColors.onSurface
         resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> oneUiColors.text
         oklabAmbient != null -> oklabAmbient.activeInk
-        isLightPalette -> Color(palette.n1.tone(10))
+        isLightPalette -> Color(palette.neutral.tone(10))
         else -> Color.White
     }
     val baseSubInk = when {
@@ -203,7 +206,7 @@ fun RearPlayerScreen(
         resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> expressiveColors.onSurfaceVariant
         resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> oneUiColors.subText
         oklabAmbient != null -> oklabAmbient.secondaryInk
-        isLightPalette -> Color(palette.n1.tone(32)).copy(alpha = 0.86f)
+        isLightPalette -> Color(palette.neutral.tone(32)).copy(alpha = 0.86f)
         else -> Color.White.copy(alpha = 0.72f)
     }
     val ink = if (lyricInkBlend > 0.001f) lerp(baseInk, lyricSpec.inkColor, lyricInkBlend) else baseInk
@@ -791,6 +794,7 @@ fun RearPlayerScreen(
                         enabled = true,
                         shape = coverShape,
                         onAspectRatioResolved = if (adaptIrregular) ({ measuredRearRatio = it }) else null,
+                        hdrLabel = song.hdrCoverLabel(),
                     )
                 }
             }
@@ -892,7 +896,7 @@ fun RearPlayerScreen(
                             LocalToolbarBackdrop provides rearBackdrop,
                         ) {
                             GlassToolbarIconButton(
-                                icon = MiuixIcons.Regular.ChevronForward,
+                                icon = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                                 description = tr("rear_screen_exit", "退出背屏播放器"),
                                 backdrop = rearBackdrop,
                                 collapsedFraction = 1f,
@@ -1042,6 +1046,7 @@ private fun RearEmbeddedLyricView(
     modifier: Modifier = Modifier,
 ) {
     val latestOnSeek by rememberUpdatedState(onSeek)
+    val hdrPeakGain = LocalHdrLyricPeakGain.current
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -1057,6 +1062,7 @@ private fun RearEmbeddedLyricView(
             }
         },
         update = { view ->
+            view.hdrPeakGain = hdrPeakGain
             view.allowParentHorizontalSwipe = allowParentHorizontalSwipe
             view.keepScreenOn = keepScreenOn
             view.tapSeekDelayMs = REAR_LYRIC_TAP_SEEK_DELAY_MS

@@ -105,7 +105,6 @@ import btm.m.auraplayer.ui.navigation.InteractiveHighlight
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.shadow.Shadow
@@ -115,10 +114,11 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 
@@ -395,7 +395,7 @@ private fun OobeFrame(
                 Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (back != null) {
                         Image(
-                            MiuixIcons.Regular.ChevronBackward,
+                            MiuixIcons.Symbol.ChevronBackward.toImageVector(),
                             tr("返回", "返回"),
                             Modifier.size(38.dp).clickable(onClick = back),
                             colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground),
@@ -464,13 +464,13 @@ private fun OobeWelcomePage(next: () -> Unit) {
                 .clip(CircleShape)
                 .then(
                     if (advancedMaterial) {
-                        Modifier.drawBackdrop(
+                        Modifier.drawAppGlassBackdrop(
                             backdrop = backdrop,
                             shape = { CircleShape },
                             effects = {
                                 vibrancy()
-                                blur(TOOLBAR_GLASS_BLUR_RADIUS.toPx())
-                                toolbarGlassLens(drag.pressProgress)
+                                materialBlur(TOOLBAR_GLASS_BLUR_RADIUS.toPx(), it)
+                                toolbarGlassLens(drag.pressProgress, it)
                             },
                             highlight = { toolbarGlassHighlight(drag.pressProgress) },
                             shadow = { Shadow.Default.copy(radius = 5.dp, color = Color.Black, alpha = .24f) },
@@ -483,7 +483,7 @@ private fun OobeWelcomePage(next: () -> Unit) {
                                 scaleY /= 1f + velocity * .08f
                                 translationX = drag.value * 5.dp.toPx()
                             },
-                            onDrawSurface = { drawCircle(brandAccent.copy(alpha = .92f)) },
+                            onDrawSurface = { drawCircle(brandAccent.copy(alpha = it.alpha(.92f))) },
                         )
                     } else {
                         Modifier
@@ -500,7 +500,7 @@ private fun OobeWelcomePage(next: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Image(
-                MiuixIcons.Regular.ChevronForward,
+                MiuixIcons.Symbol.ChevronForward.toImageVector(),
                 tr("oobe_continue", "继续"),
                 Modifier.size(34.dp),
                 colorFilter = ColorFilter.tint(onBrandAccent),
@@ -625,7 +625,7 @@ private fun OobePreparationPage(
             item {
                 val neteaseAccount = model.account
                 val qqAccount = model.qqAccount
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     Preference(
                         title = tr("oobe_netease_login", "网易云音乐登录"),
                         summary = when {
@@ -670,7 +670,7 @@ private fun OobeStatusCard(
         Modifier
             .fillMaxWidth()
             .then(if (summary == null) Modifier.height(64.dp) else Modifier),
-        cornerRadius = 22.5.dp,
+        cornerRadius = 26.dp,
         insideMargin = PaddingValues(0.dp),
     ) {
         Row(
@@ -703,13 +703,13 @@ private fun OobeStatusCard(
                     colorFilter = ColorFilter.tint(accent),
                 )
                 OobeStatusState.ACTION -> Image(
-                    MiuixIcons.Regular.ChevronForward,
+                    MiuixIcons.Symbol.ChevronForward.toImageVector(),
                     null,
                     Modifier.size(22.dp),
                     colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary),
                 )
                 OobeStatusState.ERROR -> Image(
-                    MiuixIcons.Regular.Close,
+                    MiuixIcons.Symbol.Close1.toImageVector(),
                     null,
                     Modifier.size(24.dp),
                     colorFilter = ColorFilter.tint(Color(0xFFE53935)),
@@ -725,7 +725,7 @@ private fun OobeLanguageCard(model: AuraViewModel) {
     val values = listOf("zh", "en", "ja")
     val labels = listOf(tr("chinese", "简体中文"), tr("english", "English"), "日本語")
     val selected = values.indexOf(current).coerceAtLeast(0)
-    SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+    SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
         GlassDropdownPreference(
             title = tr("select_language", "选择语言"),
             items = labels,
@@ -765,7 +765,7 @@ private fun OobeAgreementsPage(
         ) {
             item { OobeSectionTitle(tr("oobe_agreements_title", "协议与声明")) }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                     Preference(tr("user_agreement", "用户协议")) { open(OobeLegalPage.AGREEMENT) }
                     Preference(tr("disclaimer", "免责声明")) { open(OobeLegalPage.DISCLAIMER) }
                     Preference(tr("privacy", "隐私政策")) { open(OobeLegalPage.PRIVACY) }
@@ -911,7 +911,7 @@ private fun OobeFeaturesPage(
         OobeFeatureItem(
             artwork = OobeFeatureArtwork.WIDGETS_REAR,
             badge = tr("oobe_feat_widget_badge", "多端触达"),
-            title = tr("oobe_feat_widget_title", "背屏协同与桌面小组件"),
+            title = tr("oobe_feat_widget_title", "背屏协同与桌面小部件"),
             description = tr(
                 "oobe_feat_widget_desc",
                 "提供多尺寸桌面灵动小组件，并适配背屏沉浸播放控制，息屏或桌面均可随手切歌。",
@@ -1461,7 +1461,7 @@ private fun OobeBackButton(onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            MiuixIcons.Regular.ChevronBackward,
+            MiuixIcons.Symbol.ChevronBackward.toImageVector(),
             tr("返回", "返回"),
             Modifier.size(27.dp),
             colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurface),

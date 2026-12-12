@@ -54,7 +54,6 @@ import btm.m.auraplayer.data.HomeSectionLayoutConfig
 import btm.m.auraplayer.data.HomeSectionTarget
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawPlainBackdrop
 import com.kyant.backdrop.effects.blur as backdropBlur
 import com.kyant.backdrop.effects.vibrancy
 import kotlinx.coroutines.launch
@@ -62,7 +61,8 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Hide
+import top.yukonga.miuix.kmp.icon.symbol.Hide
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -201,7 +201,7 @@ internal fun HomeOrderPage(
     val cardRadius = when (LocalAppUiStyle.current) {
         AppUiStyle.ONE -> OneUiCardRadius
         AppUiStyle.MATERIAL -> 22.dp
-        AppUiStyle.HYPER -> 22.5.dp
+        AppUiStyle.HYPER -> 26.dp
     }
     val cardShape = RoundedCornerShape(cardRadius)
     val surfaceBg = MiuixTheme.colorScheme.surface
@@ -321,7 +321,7 @@ internal fun HomeOrderPage(
                                         onDragCancel = { finishDrag(entry.id) },
                                     )
                                 },
-                            cornerRadius = 22.5.dp,
+                            cornerRadius = 26.dp,
                             insideMargin = PaddingValues(0.dp),
                         ) {
                             HomeOrderCardRow(
@@ -409,14 +409,14 @@ internal fun HomeOrderPage(
             val slotWidthDp = with(density) { activeSlotWidthPx.toDp() }
             val glassTint = cardContainerColor.copy(alpha = if (advancedMaterial) (if (dark) 0.62f else 0.72f) else 0.94f)
             val blurSurfaceModifier = if (advancedMaterial) {
-                Modifier.drawPlainBackdrop(
+                Modifier.drawAppGlassPlainBackdrop(
                     backdrop = listBackdrop,
                     shape = { cardShape },
                     effects = {
                         vibrancy()
-                        backdropBlur(22.dp.toPx())
+                        materialBlur(22.dp.toPx(), it)
                     },
-                    onDrawSurface = { drawRect(glassTint) },
+                    onDrawSurface = { drawRect(glassTint.withMaterialOpacity(it)) },
                 )
             } else {
                 Modifier.background(glassTint, cardShape)
@@ -436,7 +436,7 @@ internal fun HomeOrderPage(
                     .clip(cardShape)
                     .then(blurSurfaceModifier)
                     .border(0.75.dp, MiuixTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.14f else 0.08f), cardShape),
-                cornerRadius = 22.5.dp,
+                cornerRadius = 26.dp,
                 insideMargin = PaddingValues(0.dp),
                 colors = CardDefaults.defaultColors(color = Color.Transparent),
             ) {
@@ -514,7 +514,7 @@ private fun HomeOrderCardRow(
                     modifier = Modifier.size(36.dp).clip(CircleShape),
                 ) {
                     Image(
-                        imageVector = MiuixIcons.Regular.Hide,
+                        imageVector = MiuixIcons.Symbol.Hide.toImageVector(),
                         contentDescription = tr("hide", "隐藏"),
                         modifier = Modifier.size(20.dp),
                         colorFilter = ColorFilter.tint(hideIconColor),
@@ -555,8 +555,11 @@ private fun homeSectionTitle(target: HomeSectionTarget, sectionId: String): Stri
         else -> sectionId
     }
     HomeSectionTarget.QQ -> when (sectionId) {
+        "daily_radar" -> tr("today_for_you", "今日精选")
         "singles" -> tr("recommended_singles", "为你推荐的单曲")
         "playlists" -> tr("recommended_playlists", "推荐歌单")
+        "charts" -> tr("charts", "排行榜")
+        "discover_albums" -> tr("discover_albums", "发现专辑")
         else -> sectionId
     }
 }

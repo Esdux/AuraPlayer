@@ -104,7 +104,7 @@ internal fun CoverScreen(
     model: btm.m.auraplayer.AuraViewModel? = null,
     song: btm.m.auraplayer.data.Song? = null,
     appearance: btm.m.auraplayer.playback.NowPlayingConfig? = null,
-    coverPalette: com.materialkolor.palettes.CorePalette? = null,
+    coverPalette: com.materialkolor.palettes.CorePalettes? = null,
     expressive: PlayerExpressiveColors? = null,
     oneUi: PlayerOneUiColors? = null,
     backdrop: Backdrop? = null,

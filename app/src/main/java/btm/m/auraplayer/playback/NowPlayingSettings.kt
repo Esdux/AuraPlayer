@@ -169,6 +169,9 @@ data class NowPlayingConfig(
     val colorThemes: Map<PlayerTheme, PlayerColorTheme> = emptyMap(),
     /** 播放页双页横滑：第 0 页封面、第 1 页歌词；false 回退到原合并层 */
     val pagerUi: Boolean = true,
+    val lyricSizeInMoreSheet: Boolean = false,
+    val preferEmbeddedLyrics: Boolean = true,
+    val preferLyricLibrary: Boolean = true,
 ) {
     val usesArtworkBackground: Boolean
         get() = theme == PlayerTheme.AURORA_BLUR ||
@@ -280,6 +283,9 @@ internal object NowPlayingCodec {
         put("lyricMetadataRules", JSONArray(c.lyricMetadataRules))
         put("lyricSmartWrap", c.lyricSmartWrap)
         put("pagerUi", c.pagerUi)
+        put("lyricSizeInMoreSheet", c.lyricSizeInMoreSheet)
+        put("preferEmbeddedLyrics", c.preferEmbeddedLyrics)
+        put("preferLyricLibrary", c.preferLyricLibrary)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
         val j = JSONObject(raw); val defaults = NowPlayingConfig()
@@ -383,6 +389,9 @@ internal object NowPlayingCodec {
             } ?: defaults.lyricMetadataRules,
             lyricSmartWrap = j.optBoolean("lyricSmartWrap", defaults.lyricSmartWrap),
             pagerUi = j.optBoolean("pagerUi", defaults.pagerUi),
+            lyricSizeInMoreSheet = j.optBoolean("lyricSizeInMoreSheet", defaults.lyricSizeInMoreSheet),
+            preferEmbeddedLyrics = j.optBoolean("preferEmbeddedLyrics", defaults.preferEmbeddedLyrics),
+            preferLyricLibrary = j.optBoolean("preferLyricLibrary", defaults.preferLyricLibrary),
         )
     }.getOrDefault(NowPlayingConfig())
 }

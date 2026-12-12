@@ -28,7 +28,8 @@ import kotlin.math.roundToInt
 @Composable
 fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) {
     val context = LocalContext.current
-    val store = (context.applicationContext as AuraApplication).nowPlaying
+    val app = context.applicationContext as AuraApplication
+    val store = app.nowPlaying
     val state by store.state.collectAsState()
     // SAF 目录选择：拿到 tree URI 后持久化读写权限，Worker 靠它写文件
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -287,6 +288,11 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     steps = 199,
                     defaultValue = 0f,
                 ) { value -> store.update { it.copy(lyricOffsetMs = value.roundToInt()) } }
+                SwitchPreference(
+                    title = tr("player_lyric_size_in_more", "在「更多」中调整歌词大小"),
+                    summary = tr("player_lyric_size_in_more_summary", "将歌词大小从歌词选项移到「更多」面板，以下拉菜单选择"),
+                    checked = state.lyricSizeInMoreSheet,
+                ) { value -> store.update { it.copy(lyricSizeInMoreSheet = value) } }
             }
         }
         item {
@@ -359,14 +365,6 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                     centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
                 ) { value ->
                     store.update { it.copy(bgLyricScalePercent = clampLyricScalePercent(value)) }
-                }
-                GlassDropdownPreference(
-                    title = tr("player_lyric_copy_mode", "歌词复制方式"),
-                    items = lyricCopyModeLabels(),
-                    selectedIndex = state.lyricCopyMode.ordinal,
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    store.update { it.copy(lyricCopyMode = LyricCopyMode.entries[index]) }
                 }
                 // 歌词格式优先级（可拖动排序）与自动升级
                 btm.m.auraplayer.ui.LyricSourcePreferences(state, store)
@@ -633,8 +631,6 @@ private fun CountdownPowerWarningDialog(
         show = show,
         title = title,
         summary = summary,
-        titleTextAlign = TextAlign.Start,
-        summaryTextAlign = TextAlign.Start,
         onDismissRequest = onDismiss,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

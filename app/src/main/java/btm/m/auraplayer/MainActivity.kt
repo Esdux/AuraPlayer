@@ -12,20 +12,39 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import btm.m.auraplayer.ui.AuraRoot
+import btm.m.auraplayer.ui.ProvideAuraHaptics
+import btm.m.auraplayer.ui.ProvideHdrHighlights
 
 class MainActivity : ComponentActivity() {
-    companion object { const val ACTION_MEDIA_PLAYER = "btm.m.auraplayer.OPEN_PLAYER" }
+    companion object {
+        const val ACTION_MEDIA_PLAYER = "btm.m.auraplayer.OPEN_PLAYER"
+        const val ACTION_FLOATING_LYRICS_SETTINGS = "btm.m.auraplayer.OPEN_FLOATING_LYRICS_SETTINGS"
+    }
     var mediaPlayerRequest by mutableIntStateOf(0); private set
+    var floatingLyricsSettingsRequest by mutableIntStateOf(0); private set
     private val model by viewModels<AuraViewModel>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         mediaPlayerRequest = savedInstanceState?.getInt("mediaPlayerRequest", 0) ?: 0
+        floatingLyricsSettingsRequest = savedInstanceState?.getInt("floatingLyricsSettingsRequest", 0) ?: 0
         if (savedInstanceState == null) acceptMediaIntent(intent)
-        setContent { AuraRoot(model) }
+        setContent {
+            val settings = model.settings.value
+            ProvideHdrHighlights(
+                window,
+                requested = settings.hdrHighlights,
+                coverArt = settings.hdrCoverArt,
+                controlPeakGain = settings.hdrControlPeakGain,
+            ) {
+                ProvideAuraHaptics { AuraRoot(model) }
+            }
+        }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -34,6 +53,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("mediaPlayerRequest", mediaPlayerRequest)
+        outState.putInt("floatingLyricsSettingsRequest", floatingLyricsSettingsRequest)
         super.onSaveInstanceState(outState)
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -62,6 +82,9 @@ class MainActivity : ComponentActivity() {
         return super.onKeyUp(keyCode, event)
     }
     private fun acceptMediaIntent(intent: Intent?) {
-        if (intent?.action == ACTION_MEDIA_PLAYER) mediaPlayerRequest++
+        when (intent?.action) {
+            ACTION_MEDIA_PLAYER -> mediaPlayerRequest++
+            ACTION_FLOATING_LYRICS_SETTINGS -> floatingLyricsSettingsRequest++
+        }
     }
 }

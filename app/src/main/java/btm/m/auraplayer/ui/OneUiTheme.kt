@@ -106,9 +106,10 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.Colors
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
@@ -466,6 +467,7 @@ internal fun OneUiPreferenceRow(
     summary: String? = null,
     enabled: Boolean = true,
     value: String? = null,
+    startAction: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val palette = rememberActiveOneUiPalette()
@@ -479,6 +481,10 @@ internal fun OneUiPreferenceRow(
             .alpha(alpha),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (startAction != null) {
+            startAction()
+            Spacer(Modifier.width(11.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -509,7 +515,7 @@ internal fun OneUiPreferenceRow(
             Spacer(Modifier.width(6.dp))
         }
         Icon(
-            imageVector = MiuixIcons.Regular.ChevronForward,
+            imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
             contentDescription = null,
             tint = Color(palette.subText).copy(alpha = 0.7f),
             modifier = Modifier.size(16.dp),
@@ -530,6 +536,7 @@ internal fun OneUiSwitch(
     val widgets = rememberActiveOneUiWidgets()
     val latestOnCheckedChange by rememberUpdatedState(onCheckedChange)
     val latestEnabled by rememberUpdatedState(enabled)
+    val hdrPeakGain = LocalHdrControlPeakGain.current
     AndroidView(
         modifier = modifier,
         factory = {
@@ -539,11 +546,13 @@ internal fun OneUiSwitch(
                 }
             }.apply {
                 isEnabled = enabled
+                controlled = true
             }
         },
         update = { view ->
             widgets.syncSwitch(view)
             view.isEnabled = enabled
+            view.hdrPeakGain = hdrPeakGain
             view.setCheckedProgrammatic(checked)
         },
     )
@@ -892,7 +901,7 @@ internal fun OneUiNavigationBar(
                 val target = targetValue.roundToInt().coerceIn(0, tabCount - 1)
                 animateToValue(target.toFloat())
                 if (target != latestSelected) {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     latestTabs[target].onClick()
                 }
             },
@@ -912,7 +921,7 @@ internal fun OneUiNavigationBar(
                     val target = (pos.x / slot).toInt().coerceIn(0, tabCount - 1)
                     animateToValue(target.toFloat())
                     if (target != latestSelected) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                         latestTabs[target].onClick()
                     }
                 }
@@ -969,7 +978,7 @@ internal fun OneUiNavigationBar(
                             .fillMaxHeight()
                             .clickable(interactionSource = null, indication = null, role = Role.Tab) {
                                 if (index != latestSelected) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                    view.performAuraHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                                     dragAnimation.animateToValue(index.toFloat())
                                     latestTabs[index].onClick()
                                 }
@@ -1049,13 +1058,13 @@ internal fun OneUiSearchButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            icon ?: MiuixIcons.Regular.Search,
+            icon ?: MiuixIcons.Symbol.Search.toImageVector(),
             if (closeProgress < .5f) tr("category_search_open", "搜索音乐") else null,
             Modifier.size(22.dp).graphicsLayer { alpha = 1f - closeProgress },
             tint = contentColor,
         )
         Icon(
-            MiuixIcons.Regular.Close,
+            MiuixIcons.Symbol.Close1.toImageVector(),
             if (closeProgress >= .5f) tr("category_search_close", "关闭搜索") else null,
             Modifier.size(22.dp).graphicsLayer { alpha = closeProgress },
             tint = contentColor,

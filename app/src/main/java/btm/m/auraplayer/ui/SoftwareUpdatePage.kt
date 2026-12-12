@@ -42,7 +42,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,7 +55,6 @@ import btm.m.auraplayer.update.UpdateInfo
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.shadow.Shadow
@@ -68,7 +66,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private sealed interface UpdateState {
@@ -88,7 +86,6 @@ internal fun UpdateAvailableDialog(
     WindowDialog(
         show = show,
         title = tr("update_available_title", "检测到新版本"),
-        titleTextAlign = TextAlign.Start,
         onDismissRequest = onDismiss,
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -264,7 +261,7 @@ fun SoftwareUpdatePage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(0.dp)) {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(0.dp)) {
                 GlassDropdownPreference(
                     title = tr("update_channel", "更新通道"),
                     items = listOf(
@@ -306,7 +303,7 @@ fun SoftwareUpdatePage(
         item {
             SeamlessCard(
                 Modifier.fillMaxWidth(),
-                cornerRadius = 22.5.dp,
+                cornerRadius = 26.dp,
                 insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 11.4.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -401,8 +398,6 @@ fun SoftwareUpdatePage(
         show = showRedirectDialog && updateInfo != null,
         title = tr("update_redirect_dialog_title", "前往网盘下载"),
         summary = tr("update_redirect_dialog_message", "将跳转到网盘页面下载更新安装包，也可以复制链接后在浏览器中打开。"),
-        titleTextAlign = TextAlign.Start,
-        summaryTextAlign = TextAlign.Start,
         onDismissRequest = { showRedirectDialog = false },
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -469,7 +464,7 @@ fun UpdateLogPage(padding: PaddingValues) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = PaddingValues(16.dp)) {
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, insideMargin = PaddingValues(16.dp)) {
                 Text(
                     when {
                         note != null -> markdownAnnotatedString(note!!)
@@ -536,18 +531,18 @@ internal fun UpdateToolbarButton(
             .clip(shape)
             .then(
                 if (backdrop != null && advancedMaterial) {
-                    Modifier.drawBackdrop(
+                    Modifier.drawAppGlassBackdrop(
                         backdrop = backdrop,
                         shape = { shape },
                         effects = {
                             vibrancy()
-                            if (blurRadius > 0.dp) blur(blurRadius.toPx())
-                            toolbarGlassLens(drag.pressProgress)
+                            if (blurRadius > 0.dp) materialBlur(blurRadius.toPx(), it)
+                            toolbarGlassLens(drag.pressProgress, it)
                         },
                         highlight = { toolbarGlassHighlight(drag.pressProgress) },
                         shadow = { Shadow.Default.copy(radius = 5.dp, color = Color.Black, alpha = .24f) },
                         innerShadow = null,
-                        onDrawSurface = { drawRoundRect(tint) },
+                        onDrawSurface = { drawRoundRect(tint.withMaterialOpacity(it)) },
                     )
                 } else {
                     Modifier.background(tint)

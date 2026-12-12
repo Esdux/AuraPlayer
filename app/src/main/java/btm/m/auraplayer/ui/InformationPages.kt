@@ -25,9 +25,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.BuildConfig
 import btm.m.auraplayer.R
+import btm.m.auraplayer.data.DeviceProfile
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.time.Year
 
@@ -41,10 +43,6 @@ private fun aboutCardColors(): CardColors {
         color = surfaceContainer.copy(alpha = if (MiuixTheme.colorScheme.surface.luminance() < .5f) .60f else .65f),
     )
 }
-
-private fun systemProperty(name: String): String = runCatching {
-    Class.forName("android.os.SystemProperties").getMethod("get", String::class.java).invoke(null, name) as String
-}.getOrDefault("")
 
 @Composable
 private fun DeviceInfoItem(title: String, summary: String) {
@@ -63,37 +61,37 @@ fun AboutPage(
 ) {
     val context = LocalContext.current
     val unavailable = tr("not_detected", "未检测到")
-    val marketName = remember { systemProperty("ro.product.marketname").ifBlank { Build.MODEL.ifBlank { unavailable } } }
-    val systemVersion = remember { systemProperty("ro.mi.os.version.incremental").removePrefix("OS").ifBlank { unavailable } }
+    val marketName = DeviceProfile.marketName.ifBlank { unavailable }
+    val websiteUrl = "https://coldp.github.io/Aura.Player/"
     var taps by remember { mutableIntStateOf(0) }
     var confetti by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { AboutAdvancedMaterialHeader({}, { taps++; if (taps >= 5) { taps = 0; confetti++ } }) }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Row(Modifier.fillMaxWidth().clickable { openUrl(context, "https://coldp.github.io/OfficialSite") }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.btm_m_avatar), "btm_m", Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                         Column(Modifier.padding(start = 14.dp).weight(1f)) {
                             Text("btm_m", style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.Bold)
                             Text("coldp.github.io/OfficialSite", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(top = 3.dp))
                         }
-                        Image(MiuixIcons.Regular.ChevronForward, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
+                        Image(MiuixIcons.Symbol.ChevronForward.toImageVector(), null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onSurfaceVariantSummary))
                     }
                 }
             }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         DeviceInfoItem(marketName, tr("device_model", "设备型号"))
                         DeviceInfoItem("${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", tr("android_version", "Android 版本"))
-                        DeviceInfoItem(systemVersion, tr("hyperos_version", "HyperOS 版本"))
                         DeviceInfoItem("Android 13+", tr("supported_version", "Aura Player 适配版本"))
                     }
                 }
             }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
+                    Preference(tr("official_website", "官网"), websiteUrl) { openUrl(context, websiteUrl) }
                     Preference(tr("license", "LICENSE"), "AGPL-3.0-or-later") { open("license") }
                     Preference(tr("github_repository", "GitHub Repository"), "github.com/ColdP/AuraPlayer") { openUrl(context, "https://github.com/ColdP/AuraPlayer") }
                     Preference(tr("telegram_group", "Telegram 群组"), "t.me/AuraPlayer39") { openUrl(context, "https://t.me/AuraPlayer39") }
@@ -101,7 +99,7 @@ fun AboutPage(
                 }
             }
             item {
-                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, colors = aboutCardColors()) {
+                SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp, colors = aboutCardColors()) {
                     Preference(tr("user_agreement", "用户协议")) { open("agreement") }
                     Preference(tr("disclaimer", "免责声明")) { open("disclaimer") }
                     Preference(tr("privacy", "隐私政策")) { open("privacy") }
