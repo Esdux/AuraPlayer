@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.MediaStore.Audio.Media as Audio
+import btm.m.auraplayer.tags.EmbeddedTagReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -167,11 +168,34 @@ class MediaLibrary(private val context: Context) {
                 val songUri = ContentUris.withAppendedId(songCollection, id).toString()
                 if (songUri in blockedUris) continue
                 val albumArtUri = ContentUris.withAppendedId(Uri.parse("content://media/$volume/audio/albumart"), albumId).toString()
+                val storedTitle = cursor.getString(ix[1]).orEmpty()
+                val storedArtist = cursor.getString(ix[2]).orEmpty()
+                val storedAlbum = cursor.getString(ix[3]).orEmpty()
+                var title = storedTitle
+                var artist = storedArtist
+                var album = storedAlbum
+                var composer = cursor.getString(ix[13]).orEmpty()
+                var albumArtist = cursor.getString(ix[14]).orEmpty()
+                var year = cursor.getInt(ix[11])
+                var track = cursor.getInt(ix[9])
+                // 内嵌标签超过 Stagefright 的 3 MiB 上限时 MediaStore 只剩回落值，直接读文件标签补齐
+                if (EmbeddedTagReader.looksLikeMediaStoreFallback(storedTitle, storedArtist, displayName)) {
+                    val embedded = EmbeddedTagReader.read(context, Uri.parse(songUri))
+                    if (embedded != null) {
+                        title = embedded.title.ifBlank { storedTitle }
+                        artist = embedded.artist.ifBlank { storedArtist }
+                        album = embedded.album.ifBlank { storedAlbum }
+                        composer = composer.ifBlank { embedded.composer }
+                        albumArtist = albumArtist.ifBlank { embedded.albumArtist }
+                        if (year <= 0) year = embedded.year
+                        if (track <= 0) track = embedded.track
+                    }
+                }
                 songs += Song(
                     id = id,
-                    title = cursor.getString(ix[1]).orEmpty(),
-                    artist = cursor.getString(ix[2]).orEmpty(),
-                    album = cursor.getString(ix[3]).orEmpty(),
+                    title = title,
+                    artist = artist,
+                    album = album,
                     albumId = albumId,
                     artistId = cursor.getLong(ix[5]),
                     duration = duration,
@@ -179,12 +203,12 @@ class MediaLibrary(private val context: Context) {
                     artwork = LocalAudioArtwork.uriFor(songUri = songUri, albumArtUri = albumArtUri, version = modified),
                     relativePath = normalizedPath,
                     added = cursor.getLong(ix[8]),
-                    track = cursor.getInt(ix[9]),
+                    track = track,
                     volume = volume,
-                    year = cursor.getInt(ix[11]),
+                    year = year,
                     modified = modified,
-                    composer = cursor.getString(ix[13]).orEmpty(),
-                    albumArtist = cursor.getString(ix[14]).orEmpty(),
+                    composer = composer,
+                    albumArtist = albumArtist,
                     fileName = displayName,
                 )
             }

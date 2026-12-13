@@ -9,6 +9,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.netease
+import btm.m.auraplayer.tags.EmbeddedTagReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +59,8 @@ object LocalLibrary {
 
     private const val CACHE_DIR = "local"
     private const val CACHE_NAME = "local-library.json"
-    private const val VERSION = 1
+    // 2：缓存里的标题/歌手可能来自 MediaStore 回落值，引入内嵌标签回落后必须整体失效重扫
+    private const val VERSION = 2
     private val SELECTION =
         MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.SIZE + " > 0"
 
@@ -212,18 +214,31 @@ object LocalLibrary {
                 processed++
                 reportProgress(processed)
                 val id = cursor.getLong(idCol)
-                val title = cursor.getString(titleCol) ?: cursor.getString(nameCol) ?: "未知曲目"
-                val artist = cursor.getString(artistCol) ?: "未知歌手"
+                val storedTitle = cursor.getString(titleCol).orEmpty()
+                val storedArtist = cursor.getString(artistCol).orEmpty()
+                val storedAlbum = cursor.getString(albumCol).orEmpty()
+                val fileName = cursor.getString(nameCol).orEmpty()
                 val duration = cursor.getLong(durationCol)
                 val size = cursor.getLong(sizeCol)
                 if (size <= 0L) continue
                 val modified = cursor.getLong(modifiedCol)
-                val fileName = cursor.getString(nameCol).orEmpty()
                 val volume = cursor.getString(volumeCol) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
                 val uri = ContentUris.withAppendedId(
                     MediaStore.Audio.Media.getContentUri(volume),
                     id,
                 ).toString()
+                var title = storedTitle.ifBlank { fileName }.ifBlank { "未知曲目" }
+                var artist = storedArtist.ifBlank { "未知歌手" }
+                var album = storedAlbum
+                // 与 MediaLibrary 同一回落：标签超 3 MiB 上限时 MediaStore 只剩文件名/未知
+                if (EmbeddedTagReader.looksLikeMediaStoreFallback(storedTitle, storedArtist, fileName)) {
+                    val embedded = EmbeddedTagReader.read(context, Uri.parse(uri))
+                    if (embedded != null) {
+                        title = embedded.title.ifBlank { title }
+                        artist = embedded.artist.ifBlank { artist }
+                        album = embedded.album.ifBlank { album }
+                    }
+                }
                 val musicId = index.lookup(uri, fileName, size)
                     ?: MusicIdIndex.readEmbeddedMusicId(context, Uri.parse(uri))
                     ?: 0L
@@ -242,7 +257,7 @@ object LocalLibrary {
                     uri = uri,
                     title = title,
                     artist = artist,
-                    album = cursor.getString(albumCol).orEmpty(),
+                    album = album,
                     durationMs = duration,
                     sizeBytes = size,
                     modified = modified,
