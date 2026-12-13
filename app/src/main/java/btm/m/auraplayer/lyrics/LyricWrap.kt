@@ -114,8 +114,28 @@ object LyricWrap {
         return out
     }
 
-    /** 贪心填行：尽量多放单元，超宽即断；行首行尾空白丢弃 */
+    /**
+     * 贪心填行 + 宽度均衡：先按可用宽度把行填满，再在行数不变的前提下把折行宽度收窄到最小，
+     * 让折出的各行长度尽量接近（避免末行只剩一两个字）。行首行尾空白丢弃；单行不拆。
+     */
     private fun greedy(atoms: List<Atom>, text: String, maxWidth: Float, measure: (String) -> Float): ArrayList<IntArray> {
+        val full = fill(atoms, text, maxWidth, measure)
+        if (full.size <= 1) return full
+        val widths = FloatArray(atoms.size) { measure(atoms[it].text) }
+        val prefix = FloatArray(atoms.size + 1)
+        for (k in atoms.indices) prefix[k + 1] = prefix[k] + widths[k]
+        var lo = 0f
+        var hi = maxWidth
+        repeat(10) {
+            val mid = (lo + hi) / 2f
+            if (countRows(atoms, prefix, mid) <= full.size) hi = mid else lo = mid
+        }
+        val balanced = fill(atoms, text, hi, measure)
+        return if (balanced.size <= full.size) balanced else full
+    }
+
+    /** 贪心填行：尽量多放单元，超宽即断；行首行尾空白丢弃 */
+    private fun fill(atoms: List<Atom>, text: String, maxWidth: Float, measure: (String) -> Float): ArrayList<IntArray> {
         val rows = ArrayList<IntArray>()
         var i = 0
         while (i < atoms.size) {
@@ -133,6 +153,31 @@ object LyricWrap {
             var end = maxOf(best, s + 1)
             while (end > s + 1 && atoms[end - 1].space) end--
             rows += intArrayOf(s, end)
+            i = end
+        }
+        return rows
+    }
+
+    /** 用前缀和粗算在给定宽度下要折几行（搜索均衡宽度时用，避免重复 measureText） */
+    private fun countRows(atoms: List<Atom>, prefix: FloatArray, limit: Float): Int {
+        var rows = 0
+        var i = 0
+        while (i < atoms.size) {
+            while (i < atoms.size && atoms[i].space) i++
+            if (i >= atoms.size) break
+            val s = i
+            var best = s + 1
+            var j = s + 1
+            while (j < atoms.size) {
+                var e = j + 1
+                while (e > s + 1 && atoms[e - 1].space) e--
+                if (prefix[e] - prefix[s] > limit) break
+                best = j + 1
+                j++
+            }
+            rows++
+            var end = best
+            while (end > s + 1 && atoms[end - 1].space) end--
             i = end
         }
         return rows

@@ -58,6 +58,8 @@ internal fun AuraSingControl(
     anchorY: Dp,
     topInset: Dp,
     paneLeftX: Dp = 16.dp,
+    /** 状态提示条的右端（默认贴着本按钮左侧）；并排按钮时传左侧那个键的位置 */
+    statusEndX: Dp = anchorX,
     modifier: Modifier = Modifier,
     onExpandedChange: (Boolean) -> Unit = {},
 ) {
@@ -128,7 +130,7 @@ internal fun AuraSingControl(
 
         if (statusHint != null && (expanded || uiState.trackState is AuraSingTrackState.Separating)) {
             val statusStartX = paneLeftX + buttonSize + 10.dp
-            val statusWidth = (anchorX - 10.dp - statusStartX).coerceAtLeast(100.dp)
+            val statusWidth = (statusEndX - 10.dp - statusStartX).coerceAtLeast(100.dp)
             Box(
                 modifier = Modifier
                     .offset(x = statusStartX, y = anchorY)

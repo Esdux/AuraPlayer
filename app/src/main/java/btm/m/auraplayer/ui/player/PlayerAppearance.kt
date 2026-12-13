@@ -90,9 +90,10 @@ internal fun resolvePlayerBaseColor(
     expressive: PlayerExpressiveColors?,
     oneUi: PlayerOneUiColors?,
     ambientSurface: Color?,
+    backgroundOverride: Boolean = false,
 ): Color = when {
-    theme == PlayerTheme.MATERIAL && materialBackground == MaterialPlayerBackground.MATERIAL && expressive != null -> expressive.surface
-    theme == PlayerTheme.ONE && oneUi != null -> oneUi.background
+    (backgroundOverride || theme == PlayerTheme.MATERIAL) && materialBackground == MaterialPlayerBackground.MATERIAL && expressive != null -> expressive.surface
+    !backgroundOverride && theme == PlayerTheme.ONE && oneUi != null -> oneUi.background
     ambientSurface != null -> ambientSurface
     else -> Color(palette.secondary.tone(if (isDark) 14 else 93))
 }
@@ -188,9 +189,14 @@ internal fun PlayerThemeBackground(
         }
     }
     if (!visible && !prepare) return
-    val usesFlowingArt = advancedMaterial && (config.theme == PlayerTheme.AURORA_BLUR ||
-        (config.theme == PlayerTheme.MATERIAL && config.materialBackground == MaterialPlayerBackground.AURORA_BLUR))
-    val usesMaterialWash = advancedMaterial && config.theme == PlayerTheme.MATERIAL && config.materialBackground == MaterialPlayerBackground.MATERIAL
+    val usesFlowingArt = advancedMaterial && if (config.backgroundOverride) {
+        config.materialBackground == MaterialPlayerBackground.AURORA_BLUR
+    } else {
+        config.theme == PlayerTheme.AURORA_BLUR ||
+            (config.theme == PlayerTheme.MATERIAL && config.materialBackground == MaterialPlayerBackground.AURORA_BLUR)
+    }
+    val usesMaterialWash = advancedMaterial && (config.backgroundOverride || config.theme == PlayerTheme.MATERIAL) &&
+        config.materialBackground == MaterialPlayerBackground.MATERIAL
     val lyricOverlayBlend = if (!advancedMaterial || config.lyricTheme == LyricTheme.BLUR) {
         0f
     } else {
@@ -239,17 +245,26 @@ internal fun PlayerThemeBackground(
                     }
                 },
         ) {
-        Crossfade(config.theme to config.materialBackground, animationSpec = if (visible) tween(380) else snap(), label = "playerTheme") { (theme, materialBg) ->
-            val materialMode = theme == PlayerTheme.MATERIAL
-            val oneUiMode = theme == PlayerTheme.ONE && oneUi != null
-            val baseColor = resolvePlayerBaseColor(theme, materialBg, palette, isDark, expressive, oneUi, oklabAmbient?.surface)
-            val showAurora = advancedMaterial && (theme == PlayerTheme.AURORA ||
+        Crossfade(Triple(config.theme, config.materialBackground, config.backgroundOverride), animationSpec = if (visible) tween(380) else snap(), label = "playerTheme") { (theme, materialBg, bgOverride) ->
+            // 页面背景覆盖主题时，背景层完全按 materialBg 渲染；未覆盖时沿用主题自带背景
+            val materialMode = bgOverride || theme == PlayerTheme.MATERIAL
+            val oneUiMode = !bgOverride && theme == PlayerTheme.ONE && oneUi != null
+            val baseColor = resolvePlayerBaseColor(theme, materialBg, palette, isDark, expressive, oneUi, oklabAmbient?.surface, bgOverride)
+            val showAurora = advancedMaterial && if (bgOverride) {
+                materialBg == MaterialPlayerBackground.AURORA || materialBg == MaterialPlayerBackground.AURORA_BLUR
+            } else {
+                theme == PlayerTheme.AURORA ||
+                    theme == PlayerTheme.AURORA_BLUR ||
+                    (materialMode && (materialBg == MaterialPlayerBackground.AURORA || materialBg == MaterialPlayerBackground.AURORA_BLUR))
+            }
+            val showArtwork = advancedMaterial && if (bgOverride) {
+                materialBg == MaterialPlayerBackground.BLUR || materialBg == MaterialPlayerBackground.AURORA_BLUR
+            } else {
                 theme == PlayerTheme.AURORA_BLUR ||
-                (materialMode && (materialBg == MaterialPlayerBackground.AURORA || materialBg == MaterialPlayerBackground.AURORA_BLUR)))
-            val showArtwork = advancedMaterial && (theme == PlayerTheme.AURORA_BLUR ||
-                theme == PlayerTheme.BLUR ||
-                theme == PlayerTheme.FULLSCREEN ||
-                (materialMode && (materialBg == MaterialPlayerBackground.BLUR || materialBg == MaterialPlayerBackground.AURORA_BLUR)))
+                    theme == PlayerTheme.BLUR ||
+                    theme == PlayerTheme.FULLSCREEN ||
+                    (materialMode && (materialBg == MaterialPlayerBackground.BLUR || materialBg == MaterialPlayerBackground.AURORA_BLUR))
+            }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -279,9 +294,13 @@ internal fun PlayerThemeBackground(
                     )
                 }
                 if (showArtwork) {
-                    val flowing = theme == PlayerTheme.AURORA_BLUR ||
-                        (materialMode && materialBg == MaterialPlayerBackground.AURORA_BLUR)
-                    val full = theme == PlayerTheme.FULLSCREEN
+                    val flowing = if (bgOverride) {
+                        materialBg == MaterialPlayerBackground.AURORA_BLUR
+                    } else {
+                        theme == PlayerTheme.AURORA_BLUR ||
+                            (materialMode && materialBg == MaterialPlayerBackground.AURORA_BLUR)
+                    }
+                    val full = !bgOverride && theme == PlayerTheme.FULLSCREEN
                     val radius = if (full) 40f * compactProgress else blur
                     Box(Modifier.fillMaxSize().graphicsLayer {
                         if (flowing) {
@@ -752,7 +771,8 @@ internal fun CatalogNowPlayingBackground(
     val expressive = rememberPlayerExpressiveColors(seed, isDark = tokens.dark, useOklab = useOklab, paletteIndex = colorStyle.palette)
     val oneUi = rememberPlayerOneUiColors(seed, isDark = tokens.dark, useOklab = useOklab, paletteIndex = colorStyle.palette)
     val resolvedConfig = remember(config) {
-        config.copy(lyricTheme = LyricTheme.BLUR, weather = PlayerWeather.NONE)
+        // 目录页背景只跟随界面主题，不套用播放页的独立页面背景
+        config.copy(lyricTheme = LyricTheme.BLUR, weather = PlayerWeather.NONE, backgroundOverride = false)
     }
     Box(modifier) {
         PlayerThemeBackground(

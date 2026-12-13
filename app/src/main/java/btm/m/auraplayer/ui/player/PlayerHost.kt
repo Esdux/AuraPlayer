@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -62,6 +63,7 @@ import btm.m.auraplayer.spatialcover.SpatialMattingModel
 import btm.m.auraplayer.playback.StreamQuality
 import btm.m.auraplayer.playback.NowPlayingConfig
 import btm.m.auraplayer.playback.PlayerTheme
+import btm.m.auraplayer.playback.MaterialPlayerBackground
 import btm.m.auraplayer.playback.GlowProgressStyle
 import btm.m.auraplayer.playback.CoverAnimation
 import btm.m.auraplayer.playback.CoverTheme
@@ -160,6 +162,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         onPauseOrDispose { foreground = false }
     }
     val scope = rememberCoroutineScope()
+    val layout = LocalAuraLayout.current
+    val hostLandscape = isLandscapePlayerLayout(layout.width.dp, layout.height.dp)
     val expansion = remember { Animatable(if (open) 1f else 0f) }
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
     var queueOpen by rememberSaveable { mutableStateOf(false) }
@@ -172,8 +176,12 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     var seekTopDp by remember { mutableStateOf(0.dp) }
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
-    // Pager 滑动进度跟手写进 lyricProgress（封面/背景随之插值）
-    LaunchedEffect(pagerProgress) { lyricProgress.snapTo(pagerProgress.coerceIn(0f, 1f)) }
+    // Pager 滑动进度跟手写进 lyricProgress（封面/背景随之插值）。
+    // 横屏不挂 Pager、pagerProgress 恒为残留值，必须跳过，否则 lyricProgress 被钉死 0，
+    // 歌词层 alpha 与封面位移永远不启动。
+    LaunchedEffect(pagerProgress, hostLandscape) {
+        if (!hostLandscape) lyricProgress.snapTo(pagerProgress.coerceIn(0f, 1f))
+    }
     val queueBlend = remember { Animatable(if (queueOpen) 1f else 0f) }
     var gesturing by remember { mutableStateOf(false) }
     var playerSwipeGesturing by remember { mutableStateOf(false) }
@@ -193,10 +201,11 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     LaunchedEffect(open, gesturing, shareOpening) {
         if (!gesturing && !shareOpening) expansion.animateTo(if (open) 1f else 0f, playerMorphSpring)
     }
-    LaunchedEffect(compactOpen, shareOpening) {
-        // pagerUi 下 lyricProgress 由 Pager 的实时滑动进度驱动（见 PlayerPagerUi.onProgress），
-        // 这样封面/背景能跟手，切回封面页也能立即恢复，不会卡在缩小态
-        if (!gesturing && !shareOpening && !appearance.pagerUi) {
+    LaunchedEffect(compactOpen, shareOpening, hostLandscape) {
+        // 竖屏 pagerUi 下 lyricProgress 由 Pager 的实时滑动进度驱动（见 PlayerPagerUi.onPagerProgress），
+        // 这样封面/背景能跟手，切回封面页也能立即恢复，不会卡在缩小态；
+        // 横屏不挂 Pager，必须走弹簧，否则歌词唤不出、封面停在 hero 位错位。
+        if (!gesturing && !shareOpening && !(appearance.pagerUi && !hostLandscape)) {
             lyricProgress.animateTo(if (compactOpen) 1f else 0f, spring(.86f, 280f, visibilityThreshold = .0005f))
         }
     }
@@ -257,6 +266,11 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         paletteIndex = colorStyle.palette,
     )
     val activeExpressive = if (isMaterialTheme) expressive else null
+    // 页面背景独立于界面主题：覆盖时背景层用 expressive 配色渲染，控件通道（activeExpressive）不变
+    val backgroundOverride = appearance.backgroundOverride
+    val backgroundExpressive = if (isMaterialTheme || backgroundOverride) expressive else null
+    // 背景选 Material 时只把文字墨色换成 expressive，控件形状与配色仍由界面主题决定
+    val inkExpressive = if (isMaterialTheme || (backgroundOverride && appearance.materialBackground == MaterialPlayerBackground.MATERIAL)) expressive else null
     val oneUiColors = rememberPlayerOneUiColors(
         seed = coverSeed,
         isDark = effectivePlayerDark,
@@ -269,8 +283,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     val baseSecondaryInk = oklabAmbient?.secondaryInk ?: if (effectivePlayerDark) Color.White.copy(alpha = .85f) else Color(coverPalette.neutral.tone(32)).copy(alpha = .88f)
     val surfaceStyle = PlayerSurfaceStyle(
         isDark = effectivePlayerDark,
-        activeInk = activeExpressive?.activeInk ?: activeOneUi?.text ?: baseActiveInk,
-        secondaryInk = activeExpressive?.secondaryInk ?: activeOneUi?.subText ?: baseSecondaryInk,
+        activeInk = inkExpressive?.activeInk ?: activeOneUi?.text ?: baseActiveInk,
+        secondaryInk = inkExpressive?.secondaryInk ?: activeOneUi?.subText ?: baseSecondaryInk,
         glowAccent = oklabAmbient?.glowAccent,
     )
     val shareActive = lyricShareTransition?.active == true
@@ -372,10 +386,9 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             },
         )
     }
-    val layout = LocalAuraLayout.current
     val hostActiveCoverTheme = resolveActiveCoverTheme(
         appearance.coverTheme,
-        isLandscapePlayerLayout(layout.width.dp, layout.height.dp),
+        hostLandscape,
         appearance.landscapeAutoCoverflow,
     )
     val stageGyroParallaxActive = open && foreground && !compactOpen && !shareActive && (
@@ -453,7 +466,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         }
         val playerBaseColor = resolvePlayerBaseColor(
             appearance.theme, appearance.materialBackground, coverPalette, effectivePlayerDark,
-            activeExpressive, activeOneUi, oklabAmbient?.surface,
+            backgroundExpressive, if (backgroundOverride) null else activeOneUi, oklabAmbient?.surface, backgroundOverride,
         )
         val settledFullScreen = open && !playerSwipeGesturing && !backExiting && !settlingSwipe &&
             !expansion.isRunning && miniDrag.axis != MiniPlayerDragAxis.EXPAND && e >= .999f
@@ -534,7 +547,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         } else {
                             Offset.Zero
                         },
-                        expressive = activeExpressive,
+                        expressive = backgroundExpressive,
                         oneUi = activeOneUi,
                         modifier = backgroundModifier,
                         visible = backgroundVisible,
@@ -1793,7 +1806,9 @@ private fun FullPlayerChromeAndLyricsLayer(
         }
         val handleY = when {
             m.coverflowActive -> m.coverThemeHeaderTop + (m.buttonSize - 28.dp) / 2f
-            m.landscape || m.compactWindow -> m.effectiveStatus + 2.dp
+            // 横屏：横条放进状态栏带（左右两侧是系统图标，中间空着），不再占内容区顶部
+            m.landscape -> maxOf(0.dp, (m.effectiveStatus - 28.dp) / 2)
+            m.compactWindow -> m.effectiveStatus + 2.dp
             immGeom != null -> m.effectiveStatus + 6.dp
             else -> m.effectiveStatus + 12.dp * PlayerPaddingScale
         }
@@ -2064,7 +2079,8 @@ private fun FullPlayerChromeAndLyricsLayer(
     }
     if (m.p > 0f && queueBlend < .999f) {
         val lyricBoxModifier = if (landscapeGeom != null) {
-            val bottomReserve = 52.dp * m.controlsVisibility
+            // 歌词设置键与麦克风键已并排到右栏右下角，歌词区不再为底部按钮预留高度
+            val bottomReserve = 0.dp
             Modifier
                 .offset(x = landscapeGeom.rightPaneX, y = landscapeGeom.usableTop)
                 .size(
@@ -2211,6 +2227,14 @@ private fun FullPlayerMetadataAndActionsLayer(
     }
     val tabletActionTop = landscapeGeom?.usableTop?.plus(2.dp) ?: 0.dp
     val immGeom = m.immGeom
+    // 麦克风键（Aura Sing）关闭时自身整体不组合，右下角空出一格；
+    // 歌词设置键按 singSlot 补位到最右，不再停在麦克风键左侧留出空位。
+    val singUiState by (LocalContext.current.applicationContext as AuraApplication).auraSing.uiState.collectAsState()
+    val singSlot by animateDpAsState(
+        targetValue = if (singUiState.enabled) 44.dp + 12.dp else 0.dp,
+        animationSpec = spring<Dp>(.88f, 420f, visibilityThreshold = 0.5.dp),
+        label = "lyricMenuSingSlot",
+    )
     val metadataSize = if (m.squareCardFullscreen && !m.landscape) 1f - .12f * m.e * (1f - m.p) else 1f
     val measuredTextHeight = with(m.density) { if (textHeight > 0) textHeight.toDp() else (50.sp * metadataSize).toDp() }
     val miniTextX = 66.dp * m.miniScale
@@ -2540,8 +2564,9 @@ private fun FullPlayerMetadataAndActionsLayer(
                     .blur(cubeBlur, BlurredEdgeTreatment.Unbounded),
             )
         }
-        // 新两页 UI 的「更多」在封面页底部第 4 键，旧层这个圆钮不再显示
-        val moreVis = if (appearance.pagerUi) 0f else if (landscapeGeom != null) (1f - m.p * (1f - m.controlsVisibility)) else 1f
+        // 新两页 UI 的「更多」在封面页底部第 4 键，旧层这个圆钮不再显示；
+        // 横屏不套 Pager，沿用上游公式（歌词展开时淡出）
+        val moreVis = if (appearance.pagerUi && landscapeGeom == null) 0f else if (landscapeGeom != null) (1f - m.p * (1f - m.controlsVisibility)) else 1f
         if (moreVis > 0.001f) {
             PlayerMoreActionButton(
                 expressive = expressive,
@@ -2586,7 +2611,18 @@ private fun FullPlayerMetadataAndActionsLayer(
         }
         val tabletMenu = tabletActionCenterX != null
         val lyricButtonSize = if (tabletMenu) CoverThemeHeaderVisualSize * (1f - .08f * m.p) else 44.dp
-        val menuAnchorX = tabletActionCenterX?.minus(lyricButtonSize / 2) ?: lowerMenuAnchorX
+        val singAnchorX = if (landscapeGeom != null) {
+            landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp
+        } else {
+            m.w - m.margin - 44.dp
+        }
+        // 横屏：歌词设置键移到麦克风键左侧并排，左下角让给歌词区；
+        // 麦克风键关闭时 singSlot 收到 0，按键补位到最右
+        val menuAnchorX = when {
+            tabletActionCenterX != null -> tabletActionCenterX.minus(lyricButtonSize / 2)
+            landscapeGeom != null -> singAnchorX - singSlot
+            else -> lowerMenuAnchorX
+        }
         val menuAnchorY = if (tabletMenu) {
             tabletActionTop + (m.buttonSize + lyricButtonSize) / 2 + 8.dp
         } else {
@@ -2609,13 +2645,9 @@ private fun FullPlayerMetadataAndActionsLayer(
             onExpandedChange = onLyricMenuExpanded,
             expandDownTo = landscapeGeom?.usableBottom?.takeIf { tabletMenu },
             expandLeftTo = landscapeGeom?.leftPaneX ?: 0.dp,
+            alignRight = landscapeGeom != null && !tabletMenu,
             buttonSize = lyricButtonSize,
         )
-        val singAnchorX = if (landscapeGeom != null) {
-            landscapeGeom.rightPaneX + landscapeGeom.rightPaneWidth - 44.dp
-        } else {
-            m.w - m.margin - 44.dp
-        }
         AuraSingControl(
             backdrop = miuixBackdrop,
             monetTint = menuTint,
@@ -2623,6 +2655,7 @@ private fun FullPlayerMetadataAndActionsLayer(
             anchorY = lowerMenuAnchorY,
             topInset = menuMaxTop,
             paneLeftX = lowerMenuAnchorX,
+            statusEndX = if (landscapeGeom != null && !tabletMenu) menuAnchorX else singAnchorX,
             modifier = Modifier
                 .graphicsLayer { this.alpha = m.alpha * menuFade * m.controlsVisibility * m.shareChromeAlpha }
                 .blur(((1f - m.p + 1f - m.controlsVisibility) * 14f).dp + m.shareChromeBlur),
@@ -4084,11 +4117,15 @@ private fun PlayerPagerUi(
     // 始终从封面页进入；之前按 lyricsOpen 决定初始页会让播放页直接停在歌词页
     val pager = rememberPagerState(initialPage = 0) { 2 }
     val scope = rememberCoroutineScope()
+    // 落页/吸附手感对齐上游 lyricProgress 的 spring(.86f, 280f)：
+    // 手滑松手后的吸附与按钮/点击触发的整页滚动共用同一条弹簧。
+    val pagerSnapSpec = spring<Float>(.86f, 280f, visibilityThreshold = .0005f)
+    val pagerFling = PagerDefaults.flingBehavior(state = pager, snapAnimationSpec = pagerSnapSpec)
 
     // 单向：外部意图 → 滚动。用 settledPage 比较，避免动画过程中反复触发
     LaunchedEffect(lyricsOpen) {
         val target = if (lyricsOpen) 1 else 0
-        if (pager.settledPage != target) pager.animateScrollToPage(target)
+        if (pager.settledPage != target) pager.animateScrollToPage(target, animationSpec = pagerSnapSpec)
     }
     // 单向：手滑落页 → 回写外部意图。distinctUntilChanged 保证同一页只回写一次，
     // 之前直接读 settledPage 会造成「回写 → 外部再驱滚动」的互相驱动，把页面锁死
@@ -4110,7 +4147,7 @@ private fun PlayerPagerUi(
     // 用 derivedStateOf 把每帧浮点比较收敛成一次布尔翻转，避免整页每帧重组。
     val lyricEngaged by remember { derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction > 0.02f } }
     Box(Modifier.fillMaxSize()) {
-    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), flingBehavior = pagerFling) { page ->
         if (page == 0) {
             CoverScreen(
                 onSeekTop = onSeekTop,
@@ -4133,7 +4170,7 @@ private fun PlayerPagerUi(
                 onTogglePlay = { model.togglePlayback() },
                 onNext = { model.next() },
                 onOpenQueue = onQueue,
-                onOpenLyricPage = { scope.launch { pager.animateScrollToPage(1) } },
+                onOpenLyricPage = { scope.launch { pager.animateScrollToPage(1, animationSpec = pagerSnapSpec) } },
                 onAddToPlaylist = { /* TODO 加入歌单动作未接入 */ },
                 // 接入真实下载：走 AuraViewModel.download（内部用 DownloadManager + 后台转码打标）
                 onDownload = {
@@ -4178,7 +4215,7 @@ private fun PlayerPagerUi(
 
                 onSeek = { model.seekTo(it) },
                 onTogglePlayback = { model.togglePlayback() },
-                onSwipeToCover = { scope.launch { pager.animateScrollToPage(0) } },
+                onSwipeToCover = { scope.launch { pager.animateScrollToPage(0, animationSpec = pagerSnapSpec) } },
             )
         }
     }

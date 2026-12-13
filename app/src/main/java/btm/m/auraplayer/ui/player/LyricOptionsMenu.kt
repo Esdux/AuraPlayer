@@ -42,6 +42,8 @@ internal fun LyricOptionsMenu(
     expandDownTo: Dp? = null,
     expandLeftTo: Dp = 0.dp,
     buttonSize: Dp = 44.dp,
+    /** 锚点在右侧时向左展开（宽度从 expandLeftTo 起算），避免展开后超出右边缘 */
+    alignRight: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
@@ -57,7 +59,7 @@ internal fun LyricOptionsMenu(
     val isLight = tint.luminance() >= 0.5f
     val menuInk = if (isLight) Color(0xFF1A1A1E) else Color.White
     val expandDown = expandDownTo != null
-    val availableWidth = if (expandDown) anchorX + buttonSize - expandLeftTo else screenWidth - anchorX - 16.dp
+    val availableWidth = if (expandDown || alignRight) anchorX + buttonSize - expandLeftTo else screenWidth - anchorX - 16.dp
     val menuWidth = (minOf(260.dp, availableWidth) * .9f).coerceAtLeast(buttonSize)
     val baseMenuHeight = (if (showLyricSize) 348.dp else 92.dp) +
         (if (model.hasDualTranslationSources) 120.dp else 0.dp)
@@ -65,7 +67,7 @@ internal fun LyricOptionsMenu(
     val menuHeight = minOf(baseMenuHeight, availableHeight.coerceAtLeast(buttonSize))
     val width = buttonSize + (menuWidth - buttonSize) * p
     val height = buttonSize + (menuHeight - buttonSize) * p
-    val menuX = if (expandDown) anchorX + buttonSize - width else anchorX
+    val menuX = if (expandDown || alignRight) anchorX + buttonSize - width else anchorX
     val menuY = if (expandDown) anchorY else anchorY + buttonSize - height
     val shape = RoundedCornerShape(22.dp + 4.dp * p)
     Box(Modifier.fillMaxSize().then(modifier)) {

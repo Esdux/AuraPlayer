@@ -104,20 +104,31 @@ internal fun computeLandscapePlayerGeometry(
     tabletProgressFooterHeight: Dp = 24.dp,
 ): LandscapePlayerGeometry {
     val edgeMargin = maxOf(18.dp, width * 0.032f)
-    val safeLeft = leftInset + edgeMargin
+    // 横屏左边距单独加大：左边距比右边距（含挖孔）窄时，整页看起来整体偏左
+    val leftEdgeMargin = edgeMargin + maxOf(0.dp, width * 0.012f)
+    val safeLeft = leftInset + leftEdgeMargin
     val safeRight = width - rightInset - edgeMargin
     val safeWidth = (safeRight - safeLeft).coerceAtLeast(220.dp)
     val paneGap = maxOf(22.dp, safeWidth * 0.045f)
     val leftPaneWidth = ((safeWidth - paneGap) * 0.43f).coerceAtLeast(120.dp)
     val rightPaneX = safeLeft + leftPaneWidth + paneGap
     val rightPaneWidth = (safeRight - rightPaneX).coerceAtLeast(180.dp)
-    val usableTop = topInset + 24.dp
+    // 横屏顶部关闭横条已移入状态栏带，内容从状态栏下沿起算，不再为它预留 24dp
+    val usableTop = topInset + 6.dp
     val usableBottom = (height - bottomInset - 8.dp).coerceAtLeast(usableTop + 100.dp)
     val usableHeight = (usableBottom - usableTop).coerceAtLeast(100.dp)
 
-    val heroCoverSize = minOf(leftPaneWidth * 0.88f, usableHeight * 0.84f, 340.dp).coerceAtLeast(84.dp)
+    // 横屏封面：在整屏（去掉底部导航条）里纵向居中，同时顶边不压进状态栏带。
+    // 做法是让尺寸不超过「状态栏下沿到底边」的对称空间：居中后顶边自然落在状态栏下沿之下，
+    // 既不被遮挡也不会因为状态栏带而整体偏下。不受 340dp 上限压制。
+    val coverArea = (height - bottomInset).coerceAtLeast(100.dp)
+    val coverTopClearance = topInset + 6.dp
+    val heroCoverSize = minOf(
+        leftPaneWidth * 0.96f,
+        (coverArea - coverTopClearance * 2).coerceAtLeast(84.dp),
+    ).coerceAtLeast(84.dp)
     val heroCoverX = safeLeft + (leftPaneWidth - heroCoverSize) / 2
-    val heroCoverY = usableTop + (usableHeight - heroCoverSize) / 2
+    val heroCoverY = (coverArea - heroCoverSize) / 2
 
     val baseControlHeight = if (showVolume) 276.dp else 234.dp
     val controlsScale = (usableHeight.value / baseControlHeight.value).coerceIn(0.76f, 1.04f)

@@ -342,14 +342,25 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
 
     /**
      * 整行时间歌词按 LyricWrap 结果重建为多行文本；逐字歌词保留原文本，避免音节索引与布局文本错位。
-     * 返回的行对象与原文同时间轴，只有 text 变成带换行的显示串。
+     * 译文与罗马音行同样按 LyricWrap 折行，保持中文避头尾、不拆英文单词与各行宽度均衡。
+     * 返回的行对象与原文同时间轴，只有 text / translation / roma 变成带换行的显示串。
      */
-    private fun wrapLine(line: LyricLine, p: TextPaint, width: Int): LyricLine {
-        if (line.text.isBlank()) return line
-        val rows = LyricWrap.wrap(line.text, width.toFloat(), { p.measureText(it) })
-        if (rows.size <= 1) return line
-        return LyricLine(rows.joinToString("\n"), line.translation, line.roma, line.start, line.end,
+    private fun wrapLine(line: LyricLine, p: TextPaint, tp: TextPaint, width: Int): LyricLine {
+        if (line.text.isBlank() && line.translation.isNullOrBlank() && line.roma.isNullOrBlank()) return line
+        val mainRows = if (line.text.isBlank()) listOf(line.text)
+            else LyricWrap.wrap(line.text, width.toFloat(), { p.measureText(it) })
+        val translation = wrapSubLine(line.translation, tp, width)
+        val roma = wrapSubLine(line.roma, tp, width)
+        if (mainRows.size <= 1 && translation === line.translation && roma === line.roma) return line
+        return LyricLine(mainRows.joinToString("\n"), translation, roma, line.start, line.end,
             line.opposite, null, null, null)
+    }
+
+    /** 译文 / 罗马音行折行：不需要折行时原样返回同一实例 */
+    private fun wrapSubLine(text: String?, p: TextPaint, width: Int): String? {
+        if (text.isNullOrBlank()) return text
+        val rows = LyricWrap.wrap(text, width.toFloat(), { p.measureText(it) })
+        return if (rows.size <= 1) text else rows.joinToString("\n")
     }
 
     /**
@@ -466,9 +477,9 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                     ensureActive()
                     val p = paint(30f * scale, activeSpec.mainWeight, activeSpec.italicMain, activeSpec.letterSpacing)
                     val tp = paint(17f * (if (bgScale > 0f) bgScale else .05f), activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
-                    val shown = if (wrapOn && !line.hasWords()) wrapLine(line, p, textWidth) else line
+                    val shown = if (wrapOn && !line.hasWords()) wrapLine(line, p, tp, textWidth) else line
                     val main = layout(shown.text, p, textWidth, line.opposite)
-                    val under = if (bgScale > 0f) line.under(mode)?.let { layout(it, tp, textWidth, line.opposite) } else null
+                    val under = if (bgScale > 0f) shown.under(mode)?.let { layout(it, tp, textWidth, shown.opposite) } else null
                     val bp = paint(17f * scale, activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
                     val bg = line.bg?.let { layout(it.text, bp, textWidth, line.opposite) }
                     val bgXs = line.bg?.let { b -> FloatArray(b.text.length + 1) { bg!!.getPrimaryHorizontal(it) } } ?: FloatArray(0)

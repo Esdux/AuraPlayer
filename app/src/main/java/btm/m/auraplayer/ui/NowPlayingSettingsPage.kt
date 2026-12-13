@@ -50,8 +50,9 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
     val immersionBlur by immersion.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     val fullScreen = updateTransition(state.theme == PlayerTheme.FULLSCREEN, label = "player-glass-setting")
     val glassBlur by fullScreen.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
-    val materialSetting = updateTransition(state.theme == PlayerTheme.MATERIAL, label = "player-material-setting")
-    val materialBlur by materialSetting.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
+    // 「Material 混色强度」跟页面背景走：背景覆盖主题时始终可调，主题本身是 Material 时也保留（老行为不变）
+    val mixSetting = updateTransition(state.backgroundOverride || state.theme == PlayerTheme.MATERIAL, label = "player-material-mix-setting")
+    val mixBlur by mixSetting.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     var pendingLyricTheme by remember { mutableStateOf<LyricTheme?>(null) }
     var pendingSpatialNotice by remember { mutableStateOf(false) }
     var pendingSpatialCoverNotice by remember { mutableStateOf(false) }
@@ -88,32 +89,36 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 ) { index ->
                     store.update { it.withColorTheme(PlayerColorTheme.entries[index]) }
                 }
-                materialSetting.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                // 页面背景独立于界面主题：始终可见，默认「跟随主题」；
+                // 选成具体背景后覆盖主题自带背景，主题只管控件与文字样式
+                GlassDropdownPreference(
+                    tr("player_material_background", "页面背景"),
+                    listOf(
+                        tr("player_background_follow_theme", "跟随主题"),
+                        tr("player_theme_material", "Material"),
+                        tr("player_theme_blur", "模糊"),
+                        tr("player_theme_aurora", "流光"),
+                        tr("player_theme_aurora_blur", "流光模糊"),
+                    ),
+                    if (state.backgroundOverride) state.materialBackground.ordinal + 1 else 0,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    store.update {
+                        if (index == 0) it.copy(backgroundOverride = false)
+                        else it.copy(backgroundOverride = true, materialBackground = MaterialPlayerBackground.entries[index - 1])
+                    }
+                }
+                mixSetting.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
                     exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
-                    Box(Modifier.blur(materialBlur.dp)) {
-                        Column {
-                            GlassDropdownPreference(
-                                tr("player_material_background", "页面背景"),
-                                listOf(
-                                    tr("player_theme_material", "Material"),
-                                    tr("player_theme_blur", "模糊"),
-                                    tr("player_theme_aurora", "流光"),
-                                    tr("player_theme_aurora_blur", "流光模糊"),
-                                ),
-                                state.materialBackground.ordinal,
-                                backdrop = LocalToolbarBackdrop.current,
-                            ) { index ->
-                                store.update { it.copy(materialBackground = MaterialPlayerBackground.entries[index]) }
-                            }
-                            SliderPreference(
-                                tr("player_material_color_mix", "Material 混色强度"),
-                                state.materialColorMix.toFloat(),
-                                0f..100f,
-                                "${state.materialColorMix}%",
-                                steps = 99,
-                                defaultValue = 50f,
-                            ) { value -> store.update { it.copy(materialColorMix = value.roundToInt()) } }
-                        }
+                    Box(Modifier.blur(mixBlur.dp)) {
+                        SliderPreference(
+                            tr("player_material_color_mix", "Material 混色强度"),
+                            state.materialColorMix.toFloat(),
+                            0f..100f,
+                            "${state.materialColorMix}%",
+                            steps = 99,
+                            defaultValue = 50f,
+                        ) { value -> store.update { it.copy(materialColorMix = value.roundToInt()) } }
                     }
                 }
                 fullScreen.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),

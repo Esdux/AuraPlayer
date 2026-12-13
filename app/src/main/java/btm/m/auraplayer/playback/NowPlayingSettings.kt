@@ -131,6 +131,8 @@ data class NowPlayingConfig(
     val fullscreenGlass: Boolean = true,
     val materialBackground: MaterialPlayerBackground = MaterialPlayerBackground.MATERIAL,
     val materialColorMix: Int = 50,
+    /** 页面背景独立于界面主题：false = 跟随主题（默认，旧存档不变），true = 用 materialBackground 覆盖主题自带背景 */
+    val backgroundOverride: Boolean = false,
     val glowProgress: GlowProgressStyle = GlowProgressStyle.OFF,
     val lyricTheme: LyricTheme = LyricTheme.BLUR,
     val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
@@ -174,15 +176,23 @@ data class NowPlayingConfig(
     val preferLyricLibrary: Boolean = true,
 ) {
     val usesArtworkBackground: Boolean
-        get() = theme == PlayerTheme.AURORA_BLUR ||
-            theme == PlayerTheme.BLUR ||
-            theme == PlayerTheme.FULLSCREEN ||
-            (theme == PlayerTheme.MATERIAL && (materialBackground == MaterialPlayerBackground.BLUR || materialBackground == MaterialPlayerBackground.AURORA_BLUR))
+        get() = if (backgroundOverride) {
+            materialBackground == MaterialPlayerBackground.BLUR || materialBackground == MaterialPlayerBackground.AURORA_BLUR
+        } else {
+            theme == PlayerTheme.AURORA_BLUR ||
+                theme == PlayerTheme.BLUR ||
+                theme == PlayerTheme.FULLSCREEN ||
+                (theme == PlayerTheme.MATERIAL && (materialBackground == MaterialPlayerBackground.BLUR || materialBackground == MaterialPlayerBackground.AURORA_BLUR))
+        }
 
     val hasBlurControl: Boolean
-        get() = theme == PlayerTheme.BLUR ||
-            theme == PlayerTheme.AURORA_BLUR ||
-            (theme == PlayerTheme.MATERIAL && (materialBackground == MaterialPlayerBackground.BLUR || materialBackground == MaterialPlayerBackground.AURORA_BLUR))
+        get() = if (backgroundOverride) {
+            materialBackground == MaterialPlayerBackground.BLUR || materialBackground == MaterialPlayerBackground.AURORA_BLUR
+        } else {
+            theme == PlayerTheme.BLUR ||
+                theme == PlayerTheme.AURORA_BLUR ||
+                (theme == PlayerTheme.MATERIAL && (materialBackground == MaterialPlayerBackground.BLUR || materialBackground == MaterialPlayerBackground.AURORA_BLUR))
+        }
     // 0 keeps the existing default. Negative values approach clear, positive values add blur.
     val blurRadius get() = if (blur < 0) 48f * (blur.coerceAtLeast(-64) + 64) / 64 else 48f + blur.coerceAtMost(96)
 
@@ -242,6 +252,7 @@ internal object NowPlayingCodec {
         put("lyricAnchor", c.lyricAnchor.toDouble()); put("lyricOffsetMs", c.lyricOffsetMs)
         put("immersiveLyrics", c.immersiveLyrics); put("immersiveSeconds", c.immersiveSeconds)
         put("fullscreenGlass", c.fullscreenGlass); put("materialBackground", c.materialBackground.name)
+        put("backgroundOverride", c.backgroundOverride)
         put("materialColorMix", c.materialColorMix); put("glowProgress", c.glowProgress.name)
         put("lyricTheme", c.lyricTheme.name)
         put("tokyoSceneTime", c.tokyoSceneTime.name)
@@ -317,6 +328,7 @@ internal object NowPlayingCodec {
             immersiveSeconds = j.optInt("immersiveSeconds", defaults.immersiveSeconds).coerceIn(0, 30),
             fullscreenGlass = j.optBoolean("fullscreenGlass", defaults.fullscreenGlass),
             materialBackground = MaterialPlayerBackground.entries.firstOrNull { it.name == j.optString("materialBackground") } ?: defaults.materialBackground,
+            backgroundOverride = j.optBoolean("backgroundOverride", defaults.backgroundOverride),
             materialColorMix = j.optInt("materialColorMix", defaults.materialColorMix).coerceIn(0, 100),
             glowProgress = GlowProgressStyle.entries.firstOrNull { it.name == j.optString("glowProgress") } ?: defaults.glowProgress,
             lyricTheme = LyricTheme.entries.firstOrNull { it.name == j.optString("lyricTheme") } ?: defaults.lyricTheme,
