@@ -2645,7 +2645,9 @@ private fun FullPlayerMetadataAndActionsLayer(
             onExpandedChange = onLyricMenuExpanded,
             expandDownTo = landscapeGeom?.usableBottom?.takeIf { tabletMenu },
             expandLeftTo = landscapeGeom?.leftPaneX ?: 0.dp,
-            alignRight = landscapeGeom != null && !tabletMenu,
+            // 竖屏锚点贴着右边缘，向右展开只剩 40dp、菜单被挤成一条竖条；
+            // 一律向左展开（宽度从 expandLeftTo 起算），与横屏一致。
+            alignRight = !tabletMenu,
             buttonSize = lyricButtonSize,
         )
         AuraSingControl(
