@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -27,10 +28,13 @@ import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.playback.PlaybackService
 import btm.m.auraplayer.playback.SleepTimerEnd
+import btm.m.auraplayer.tags.AudioTagFiles
+import btm.m.auraplayer.tags.LocalAudioTags
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlin.coroutines.resume
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 
@@ -831,6 +835,33 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
         updateSortedSongs()
         refreshLibrary()
+    }
+
+    /** 外部编辑器（Lyrico）保存后：先让 MediaStore 重新索引，再重读内嵌标签并刷新标签、歌词与封面缓存。 */
+    fun externalTagsEdited(song: Song) {
+        if (song.cloud) return
+        viewModelScope.launch {
+            val document = withContext(Dispatchers.IO) {
+                val uri = runCatching { Uri.parse(song.uri) }.getOrNull() ?: return@withContext null
+                val path = runCatching {
+                    app.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                if (path != null) {
+                    withTimeoutOrNull(4500) {
+                        suspendCancellableCoroutine<Unit> { continuation ->
+                            MediaScannerConnection.scanFile(app, arrayOf(path), null) { _, _ ->
+                                if (continuation.isActive) continuation.resume(Unit)
+                            }
+                        }
+                    }
+                } else runCatching { app.contentResolver.notifyChange(uri, null) }
+                val session = runCatching { LocalAudioTags.load(app, song) }.getOrNull() ?: return@withContext null
+                try { runCatching { AudioTagFiles.read(session.originalFile) }.getOrNull() } finally { session.close() }
+            }
+            if (document != null) localTagsSaved(song, document) else refreshLibrary()
+        }
     }
     fun updateSettings(transform: (Appearance) -> Appearance) {
         val before = settings.value

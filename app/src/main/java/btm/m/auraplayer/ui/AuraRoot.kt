@@ -62,6 +62,8 @@ import btm.m.auraplayer.update.UpdateInfo
 import btm.m.auraplayer.ui.navigation.*
 import btm.m.auraplayer.ui.player.LocalSongActions
 import btm.m.auraplayer.ui.player.LocalOpenTagEditor
+import btm.m.auraplayer.ui.player.LocalOpenLyricoEditor
+import btm.m.auraplayer.ui.player.LyricoExternalEdit
 import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.player.SongActionRequest
 import btm.m.auraplayer.ui.player.SongActionsSheet
@@ -204,6 +206,30 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionDenied = !granted
         model.refreshLibrary()
+    }
+    // Lyrico 在独立 Activity 里编辑；菜单收起后会离开组合，launcher 必须挂在根组件上
+    var lyricoTarget by remember { mutableStateOf<btm.m.auraplayer.data.Song?>(null) }
+    val lyricoEditor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val target = lyricoTarget
+        lyricoTarget = null
+        if (target != null && result.resultCode == android.app.Activity.RESULT_OK) {
+            model.externalTagsEdited(target)
+            Toast.makeText(context, tr("tag_saved", "标签已保存"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    val openLyrico: (btm.m.auraplayer.data.Song) -> Unit = { song ->
+        val intent = LyricoExternalEdit.intent(context, song)
+        if (intent == null) {
+            Toast.makeText(context, tr("lyrico_not_installed", "未安装 Lyrico 应用"), Toast.LENGTH_SHORT).show()
+        } else {
+            lyricoTarget = song
+            try { lyricoEditor.launch(intent) }
+            catch (e: Exception) {
+                android.util.Log.e("AuraLyrico", "Could not open Lyrico editor", e)
+                lyricoTarget = null
+                Toast.makeText(context, tr("lyrico_open_failed", "无法打开 Lyrico 编辑页面"), Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     val requestPermission: () -> Unit = {
         if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
@@ -521,6 +547,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         LocalTagEditorExitGuard provides tagEditorExitGuard,
         LocalBannerOverviewOpener provides { bannerOverviewRequest = it },
         LocalOpenTagEditor provides { song -> playerOpen = false; open(tagEditorRoute(song)) },
+        LocalOpenLyricoEditor provides openLyrico,
         LocalSongActions provides { request -> songActions = request; songActionsOpen = true }) {
         // MIUIX PopupLayout(renderInRootScaffold=true) must be hosted outside recorded pages.
         Scaffold(containerColor = Color.Transparent) {

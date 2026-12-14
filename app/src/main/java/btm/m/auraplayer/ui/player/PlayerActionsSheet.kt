@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.symbol.Album2
 import top.yukonga.miuix.kmp.icon.symbol.AppRecording
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
+import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.EditSubtitle
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Info
@@ -60,6 +61,7 @@ internal fun PlayerActionsSheet(
     var lyricMatchOpen by remember(song.key) { mutableStateOf(false) }
     var lyricOverride by remember(song.key) { mutableStateOf<ManualLyricOverride?>(null) }
     val lyricAppContext = LocalContext.current.applicationContext
+    val editWithLyrico = LocalOpenLyricoEditor.current
     val lyricOverrides = remember { ManualLyricOverrideStore.of(lyricAppContext) }
     LaunchedEffect(show, song.key) { if (show) artists = model.resolveSongArtists(song) }
     LaunchedEffect(show, song.key) {
@@ -142,6 +144,10 @@ internal fun PlayerActionsSheet(
                     SheetActionRow(MiuixIcons.Symbol.File.toImageVector(), tr("tag_editor", "标签编辑器"),
                         expressive = effectiveExpressive) {
                         dismiss(); closePlayer(); openPage(tagEditorRoute(song))
+                    }
+                    SheetActionRow(MiuixIcons.Symbol.Edit.toImageVector(), tr("lyrico_edit", "使用 Lyrico 应用编辑..."),
+                        expressive = effectiveExpressive) {
+                        dismiss(); editWithLyrico(song)
                     }
                     SheetActionRow(MiuixIcons.Symbol.Info.toImageVector(), tr("audio_info", "音频信息"),
                         expressive = effectiveExpressive) {

@@ -16,6 +16,7 @@ import top.yukonga.miuix.kmp.icon.symbol.AddFolder
 import top.yukonga.miuix.kmp.icon.symbol.Album2
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.Delete
+import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.File
 import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Info
@@ -33,6 +34,7 @@ import java.util.UUID
 internal data class SongActionRequest(val song: Song, val backdrop: Backdrop?, val remove: (() -> Unit)? = null)
 internal val LocalSongActions = staticCompositionLocalOf<(SongActionRequest) -> Unit> { {} }
 internal val LocalOpenTagEditor = staticCompositionLocalOf<(Song) -> Unit> { {} }
+internal val LocalOpenLyricoEditor = staticCompositionLocalOf<(Song) -> Unit> { {} }
 
 @Composable
 internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, show: Boolean,
@@ -41,6 +43,7 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
     val song = request.song
     val showCloudUpload = !song.cloud && model.showLocalCloudUpload
     val editTags = LocalOpenTagEditor.current
+    val editWithLyrico = LocalOpenLyricoEditor.current
     val expressive = if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
@@ -127,6 +130,8 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                 } else {
                     SheetActionRow(MiuixIcons.Symbol.File.toImageVector(), tr("tag_editor", "标签编辑器"),
                         expressive = expressive) { dismiss(); editTags(song) }
+                    SheetActionRow(MiuixIcons.Symbol.Edit.toImageVector(), tr("lyrico_edit", "使用 Lyrico 应用编辑..."),
+                        expressive = expressive) { dismiss(); editWithLyrico(song) }
                     SheetActionRow(MiuixIcons.Symbol.Info.toImageVector(), tr("audio_info", "音频信息"),
                         expressive = expressive) { audioInfoOpen = true }
                 }
