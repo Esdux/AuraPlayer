@@ -31,8 +31,18 @@ internal object EmbeddedTagReader {
     private const val MAX_TAG_BYTES = 64 * 1024 * 1024
     private const val MAX_TEXT_BYTES = 64 * 1024
 
-    /** MediaStore 给的是否是回落值：歌手缺失，且标题等于文件名主干。 */
+    /**
+     * MediaStore 给的是否是坏值。
+     *
+     * 两种形态：
+     * 1. 整段标签被跳过 —— 歌手空或 `<unknown>`，标题回落成文件名主干；
+     * 2. 标签超限时 MediaProvider 走降级解析 —— 非 ASCII 字符被逐个替换成 `?`，
+     *    歌手既不是空也不是 `<unknown>`，标题也不等于文件名，只有问号能认出它是坏值。
+     *
+     * 命中后读文件内嵌标签补齐；读不到时保留 MediaStore 原值，不会变坏。
+     */
     fun looksLikeMediaStoreFallback(title: String, artist: String, displayName: String): Boolean {
+        if (title.contains('?') || artist.contains('?')) return true
         if (artist.isNotBlank() && !artist.equals("<unknown>", ignoreCase = true)) return false
         if (title.isBlank()) return true
         val stem = displayName.substringBeforeLast('.', displayName)
