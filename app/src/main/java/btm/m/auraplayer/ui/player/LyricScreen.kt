@@ -107,6 +107,8 @@ fun LyricScreen(
     /** 歌词主题（沿用播放器设置） */
     lyricTheme: btm.m.auraplayer.playback.LyricTheme = btm.m.auraplayer.playback.LyricTheme.BLUR,
     lyricSmartWrap: Boolean = true,
+    /** 左右安全区宽度（dp）：在其中下滑等同封面页下滑（收起播放页），不影响歌词滚动 */
+    edgeSafeZoneDp: Float = 24f,
 ) {
     Box(modifier.fillMaxSize().background(scrim)) {
     Column(Modifier.fillMaxSize()) {
@@ -167,6 +169,7 @@ fun LyricScreen(
                         it.lyricTheme(lyricTheme)
                         // 让水平拖动交回父级 Pager（歌词 View 只保留纵向滚动与点击）
                         it.allowParentHorizontalSwipe = true
+                        it.edgeSafeZonePx = edgeSafeZoneDp * it.resources.displayMetrics.density
                         it.inkColor(ink.toArgb())
                         it.submit(
                             lines = lines,

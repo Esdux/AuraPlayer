@@ -25,16 +25,22 @@ internal fun Modifier.playerDismissGesture(
     onDelta: (Float) -> Unit,
     onRelease: (Float) -> Unit,
     onCancel: () -> Unit,
+    /** 歌词页左右安全区宽度（px）：落点在其中时不受 [headerOnly] 限制，下滑等同封面页 */
+    edgeZonePx: Float = 0f,
 ): Modifier {
     val startCallback by rememberUpdatedState(onStart)
     val deltaCallback by rememberUpdatedState(onDelta)
     val releaseCallback by rememberUpdatedState(onRelease)
     val cancelCallback by rememberUpdatedState(onCancel)
-    return pointerInput(enabled, headerOnly, headerBottom) {
+    return pointerInput(enabled, headerOnly, headerBottom, edgeZonePx) {
         if (!enabled) return@pointerInput
+        // 手势层自身的整宽，左右安全区按它判定
+        val layerWidth = size.width.toFloat()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            if (headerOnly && down.position.y > headerBottom) return@awaitEachGesture
+            val inEdgeZone = edgeZonePx > 0f && layerWidth > 0f &&
+                (down.position.x <= edgeZonePx || down.position.x >= layerWidth - edgeZonePx)
+            if (headerOnly && !inEdgeZone && down.position.y > headerBottom) return@awaitEachGesture
             var firstDelta = 0f
             val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
                 if (overSlop > 0f) {

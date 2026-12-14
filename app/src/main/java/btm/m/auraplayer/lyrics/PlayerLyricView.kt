@@ -1001,6 +1001,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     }
 
     var allowParentHorizontalSwipe = false
+    /** 左右安全区宽度（px）：落点在其中时不接管触摸，交回 Compose 走下滑关闭 */
+    var edgeSafeZonePx = 0f
     private var downX = 0f
     /** 双击歌词行 → 播放/暂停 */
     var onDoubleTap: (() -> Unit)? = null
@@ -1009,6 +1011,11 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (edgeSafeZonePx > 0f &&
+                    (event.x <= edgeSafeZonePx || event.x >= width - edgeSafeZonePx)) {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return false
+                }
                 val now = SystemClock.uptimeMillis()
                 if (tapSeekGuard.onTouchDown(now)) {
                     pendingSeekRunnable?.let { longPressHandler.removeCallbacks(it) }

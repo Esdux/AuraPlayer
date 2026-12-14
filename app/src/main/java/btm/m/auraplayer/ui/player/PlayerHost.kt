@@ -783,7 +783,8 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
                 }
             }
         }
-        .playerDismissGesture(swipeEnabled, p > .5f, headerBottom, onSwipeStart, onSwipeDelta, onSwipeRelease, onSwipeCancel)
+        .playerDismissGesture(swipeEnabled, p > .5f, headerBottom, onSwipeStart, onSwipeDelta, onSwipeRelease, onSwipeCancel,
+            edgeZonePx = with(density) { 24.dp.toPx() })
         .clickable(indication = null, interactionSource = remember { MutableInteractionSource() },
             enabled = collapsed, onClick = onExpand)) {
         val m = rememberFullPlayerMetrics(
