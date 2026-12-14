@@ -104,10 +104,11 @@ internal fun computeLandscapePlayerGeometry(
     tabletProgressFooterHeight: Dp = 24.dp,
 ): LandscapePlayerGeometry {
     val edgeMargin = maxOf(18.dp, width * 0.032f)
-    // 横屏左边距单独加大：左边距比右边距（含挖孔）窄时，整页看起来整体偏左
-    val leftEdgeMargin = edgeMargin + maxOf(0.dp, width * 0.012f)
-    val safeLeft = leftInset + leftEdgeMargin
-    val safeRight = width - rightInset - edgeMargin
+    // 横屏左右留白按整屏对称：挖孔/手势区落在哪一侧，另一侧也留同样宽度。
+    // 只按各自 inset 算时，内容会整体偏向没有 inset 的那一侧，看起来「偏左」或「偏右」。
+    val sideInset = maxOf(leftInset, rightInset)
+    val safeLeft = sideInset + edgeMargin
+    val safeRight = width - sideInset - edgeMargin
     val safeWidth = (safeRight - safeLeft).coerceAtLeast(220.dp)
     val paneGap = maxOf(22.dp, safeWidth * 0.045f)
     val leftPaneWidth = ((safeWidth - paneGap) * 0.43f).coerceAtLeast(120.dp)
@@ -127,8 +128,12 @@ internal fun computeLandscapePlayerGeometry(
         leftPaneWidth * 0.96f,
         (coverArea - coverTopClearance * 2).coerceAtLeast(84.dp),
     ).coerceAtLeast(84.dp)
-    val heroCoverX = safeLeft + (leftPaneWidth - heroCoverSize) / 2
-    val heroCoverY = (coverArea - heroCoverSize) / 2
+    // 封面左缘贴安全区左边：封面比左栏窄时若在栏内居中，多出的空隙全落在左侧，
+    // 而右栏已贴安全区右边，两侧留白不等，整块内容看起来偏右。
+    val heroCoverX = safeLeft
+    // 整屏纵向居中：在「扣掉底部导航条」的区域里居中会让封面明显偏上。
+    // 尺寸上限已保证顶边不压状态栏、底边不压导航条。
+    val heroCoverY = ((height - heroCoverSize) / 2).coerceAtLeast(coverTopClearance)
 
     val baseControlHeight = if (showVolume) 276.dp else 234.dp
     val controlsScale = (usableHeight.value / baseControlHeight.value).coerceIn(0.76f, 1.04f)
