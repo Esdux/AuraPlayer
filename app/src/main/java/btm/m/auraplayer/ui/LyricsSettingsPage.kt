@@ -20,7 +20,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import btm.m.auraplayer.AuraApplication
-import btm.m.auraplayer.data.isXiaomiOrRedmiBrand
+import btm.m.auraplayer.data.HyperIslandLyricsProvider
+import btm.m.auraplayer.data.WorkshopCategory
+import btm.m.auraplayer.data.stripParentheticalSuffix
 import btm.m.auraplayer.lyrics.LyricReaderBackgroundColorMode
 import btm.m.auraplayer.lyrics.LyricReaderBackgroundStyle
 import btm.m.auraplayer.lyrics.LyricReaderPreferences
@@ -43,18 +45,35 @@ fun LyricsSettingsPage(
     val llmState by app.llmTranslation.state.collectAsState()
     val libraryEntries by app.lyricLibrary.entriesState.collectAsState()
     val state by store.state.collectAsState()
+    val workshopStore = app.workshop
+    val workshopState by workshopStore.state.collectAsState()
     val floatingConfig by floatingStore.state.collectAsState()
     val islandConfig by islandStore.state.collectAsState()
+    val playbackPreferences = remember(app) { PlaybackPreferences(app) }
+    var bluetoothLyricsEnabled by remember(playbackPreferences) {
+        mutableStateOf(playbackPreferences.bluetoothLyricsEnabled)
+    }
     var readerBackground by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundStyle) }
     var readerBackgroundColorMode by remember(readerPreferences) { mutableStateOf(readerPreferences.backgroundColorMode) }
     var readerBackgroundColor by remember(readerPreferences) { mutableIntStateOf(readerPreferences.backgroundColor) }
     var readerUsesOklab by remember(readerPreferences) { mutableStateOf(readerPreferences.useOklabCoverColor) }
-    val showHyperIslandLyricsEntry = remember { isXiaomiOrRedmiBrand() }
     var canDrawFloatingLyrics by remember { mutableStateOf(FloatingLyricsBrandAdapter.canDrawOverlays(context)) }
     var pendingFloatingLyricsEnable by remember { mutableStateOf(false) }
     var showFloatingLyricsPermDialog by remember { mutableStateOf(false) }
     var pendingLyricTheme by remember { mutableStateOf<LyricTheme?>(null) }
     val lyricThemeItems = lyricThemeLabels()
+    val enabledLyricThemePlugins = remember(workshopState.installed) {
+        workshopState.installed.filter {
+            it.enabled && it.manifest.category == WorkshopCategory.LYRICS && it.manifest.lyricsPayload?.lyricTheme != null
+        }
+    }
+    val combinedLyricThemeItems = lyricThemeItems + enabledLyricThemePlugins.map {
+        stripParentheticalSuffix(it.manifest.localizedName(I18n.language))
+    }
+    val selectedLyricThemeIndex = workshopState.selectedLyricsPluginId?.let { selectedId ->
+        val idx = enabledLyricThemePlugins.indexOfFirst { it.manifest.id == selectedId }
+        if (idx >= 0) lyricThemeItems.size + idx else null
+    } ?: state.lyricTheme.ordinal
     val immersion = updateTransition(state.immersiveLyrics, label = "lyrics-immersive-setting")
     val immersionBlur by immersion.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
 
@@ -80,7 +99,7 @@ fun LyricsSettingsPage(
             "player_lyric_auto_upgrade", "player_lyric_format_priority", "player_lyric_metadata_filter" -> 0
             "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 1
             "llm_translation", "lyric_copy_mode" -> 2
-            "floating_lyrics", "island_lyrics" -> 3
+            "floating_lyrics", "bluetooth_lyrics", "island_lyrics" -> 3
             else -> null
         }
     }
@@ -96,15 +115,22 @@ fun LyricsSettingsPage(
                 SettingsHighlightItem("player_lyric_theme") {
                     GlassDropdownPreference(
                         tr("player_lyric_theme", "歌词主题"),
-                        lyricThemeItems,
-                        state.lyricTheme.ordinal,
+                        combinedLyricThemeItems,
+                        selectedLyricThemeIndex,
                         backdrop = LocalToolbarBackdrop.current,
                     ) { index ->
-                        val picked = LyricTheme.entries[index]
-                        if (shouldPromptLyricThemePowerNotice(picked, state.lyricThemePowerNoticeDismissed)) {
-                            pendingLyricTheme = picked
+                        if (index < lyricThemeItems.size) {
+                            workshopStore.selectLyricsPlugin(null, restoreSnapshot = false)
+                            val picked = LyricTheme.entries[index]
+                            if (shouldPromptLyricThemePowerNotice(picked, state.lyricThemePowerNoticeDismissed)) {
+                                pendingLyricTheme = picked
+                            } else {
+                                store.update { it.copy(lyricTheme = picked) }
+                            }
                         } else {
-                            store.update { it.copy(lyricTheme = picked) }
+                            val plugin = enabledLyricThemePlugins.getOrNull(index - lyricThemeItems.size)
+                                ?: return@GlassDropdownPreference
+                            workshopStore.selectLyricsPlugin(plugin.manifest.id)
                         }
                     }
                 }
@@ -352,6 +378,17 @@ fun LyricsSettingsPage(
                         }
                     }
                 }
+                SettingsHighlightItem("bluetooth_lyrics") {
+                    SwitchPreference(
+                        title = tr("bluetooth_lyrics", "蓝牙歌词"),
+                        summary = tr("bluetooth_lyrics_summary", "在支持的蓝牙车机或音响上，通过歌曲标题栏同步显示当前歌词"),
+                        checked = bluetoothLyricsEnabled,
+                    ) { enabled ->
+                        playbackPreferences.bluetoothLyricsEnabled = enabled
+                        bluetoothLyricsEnabled = enabled
+                        PlaybackService.activeInstance?.refreshBluetoothLyrics()
+                    }
+                }
                 BlurAnimatedVisibility(
                     visible = floatingConfig.enabled && canDrawFloatingLyrics,
                     label = "lyrics-floating-lyrics-customize",
@@ -364,11 +401,16 @@ fun LyricsSettingsPage(
                         ),
                     ) { open("floating_lyrics") }
                 }
-                if (showHyperIslandLyricsEntry) {
-                    SettingsHighlightItem("island_lyrics") {
-                        Preference(
-                            title = tr("island_lyrics_title", "超级岛歌词"),
-                            summary = if (islandConfig.enabled) {
+                SettingsHighlightItem("island_lyrics") {
+                    Preference(
+                        title = islandLyricsTitle(),
+                        summary = when (islandConfig.effectiveProvider) {
+                            HyperIslandLyricsProvider.LIVE_UPDATE -> liveUpdateLyricsSummary()
+                            HyperIslandLyricsProvider.HYPERLYRICS_ENHANCED -> tr(
+                                "island_lyrics_provider_hyperlyrics_enhanced",
+                                "HyperLyrics Enhanced 兼容实现",
+                            )
+                            HyperIslandLyricsProvider.AURA_PLAYER -> if (islandConfig.enabled) {
                                 tr(
                                     "island_lyrics_entry_enabled_summary",
                                     "已开启，点击配置摘要态图标、展开样式与 Shizuku 限制绕过",
@@ -378,9 +420,9 @@ fun LyricsSettingsPage(
                                     "island_lyrics_entry_summary",
                                     "在小米超级岛同步显示实时歌词，支持摘要态图标、展开卡片与可选 Shizuku 绕过",
                                 )
-                            },
-                        ) { open("island_lyrics") }
-                    }
+                            }
+                        },
+                    ) { open("island_lyrics") }
                 }
             }
         }

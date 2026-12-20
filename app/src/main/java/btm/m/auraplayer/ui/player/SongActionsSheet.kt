@@ -29,7 +29,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.Text as MochiText
-import java.util.UUID
 
 internal data class SongActionRequest(val song: Song, val backdrop: Backdrop?, val remove: (() -> Unit)? = null)
 internal val LocalSongActions = staticCompositionLocalOf<(SongActionRequest) -> Unit> { {} }
@@ -42,7 +41,8 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                               dismiss: () -> Unit, onDismissFinished: () -> Unit,
                               openPage: (String) -> Unit = {}) {
     val song = request.song
-    val showCloudUpload = !song.cloud && model.showLocalCloudUpload
+    val isWorkshop = song.workshopPluginId != null
+    val showCloudUpload = !song.cloud && !isWorkshop && model.showLocalCloudUpload
     val editTags = LocalOpenTagEditor.current
     val editWithLyrico = LocalOpenLyricoEditor.current
     val deleteSong = LocalDeleteSong.current
@@ -130,8 +130,10 @@ internal fun SongActionsSheet(model: AuraViewModel, request: SongActionRequest, 
                         openPage(songCreditsRoute(song))
                     }
                 } else {
-                    SheetActionRow(MiuixIcons.Symbol.File.toImageVector(), tr("tag_editor", "标签编辑器"),
-                        expressive = expressive) { dismiss(); editTags(song) }
+                    if (!isWorkshop) {
+                        SheetActionRow(MiuixIcons.Symbol.File.toImageVector(), tr("tag_editor", "标签编辑器"),
+                            expressive = expressive) { dismiss(); editTags(song) }
+                    }
                     SheetActionRow(MiuixIcons.Symbol.Edit.toImageVector(), tr("lyrico_edit", "使用 Lyrico 应用编辑..."),
                         expressive = expressive) { dismiss(); editWithLyrico(song) }
                     SheetActionRow(MiuixIcons.Symbol.Delete.toImageVector(), tr("delete_song_permanently", "永久删除"),
@@ -251,9 +253,7 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean,
                         subtitle = tr("local_playlist", "本地歌单"),
                         chevron = true,
                         onClick = {
-                            model.history.savePlaylists(model.history.playlists().map {
-                                if (it.id == playlist.id) it.copy(songKeys = (it.songKeys + song.key).distinct()) else it
-                            })
+                            model.addSongsToLocalPlaylist(playlist.id, listOf(song))
                             dismiss()
                         },
                     )
@@ -269,7 +269,7 @@ private fun SongPlaylistPicker(model: AuraViewModel, song: Song, show: Boolean,
         if (failed) Text(tr("playlist_add_failed", "添加失败，请点击歌单重试"), Modifier.padding(rowMargin), color = MiuixTheme.colorScheme.error)
     }
     PlaylistNameSheet(createOpen, name, { name = it }, onDismissRequest = { createOpen = false }) {
-        model.history.savePlaylists(model.history.playlists() + LocalPlaylist(UUID.randomUUID().toString(), name.trim(), listOf(song.key)))
+        model.createLocalPlaylistWithSongs(name, listOf(song))
         createOpen = false
         dismiss()
     }

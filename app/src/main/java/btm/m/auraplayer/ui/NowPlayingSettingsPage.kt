@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.data.WorkshopCategory
+import btm.m.auraplayer.data.stripParentheticalSuffix
 import btm.m.auraplayer.playback.*
 import btm.m.auraplayer.spatialcover.SpatialDepthModel
 import btm.m.auraplayer.spatialcover.SpatialMattingModel
@@ -26,7 +28,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.roundToInt
 
 @Composable
-fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) {
+fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, artwork: String = "") {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
     val store = app.nowPlaying
@@ -43,6 +45,21 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
             }
             store.update { it.copy(downloadTreeUri = uri.toString()) }
         }
+    }
+    val workshopStore = app.workshop
+    val workshopState by workshopStore.state.collectAsState()
+    val enabledThemePlugins = remember(workshopState.installed) {
+        workshopState.installed.filter { it.enabled && it.manifest.category == WorkshopCategory.THEME }
+    }
+    val enabledLyricThemePlugins = remember(workshopState.installed) {
+        workshopState.installed.filter {
+            it.enabled && it.manifest.category == WorkshopCategory.LYRICS && it.manifest.lyricsPayload?.lyricTheme != null
+        }
+    }
+    var showWeather by remember { mutableStateOf(false) }
+    WeatherSettingsSheet(showWeather, state, artwork, onDismiss = { showWeather = false }) { settings ->
+        store.update { it.copy(weatherSettings = settings.copy(enabled = true)) }
+        showWeather = false
     }
     val transition = updateTransition(state.hasBlurControl, label = "player-blur-setting")
     val blur by transition.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
@@ -61,17 +78,35 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Group(tr("appearance", "外观")) {
-                GlassDropdownPreference(tr("player_interface_theme", "界面主题"),
-                    listOf(
-                        tr("player_theme_aurora", "流光"),
-                        tr("player_theme_aurora_blur", "流光模糊"),
-                        tr("player_theme_blur", "模糊"),
-                        tr("player_theme_color", "颜色"),
-                        tr("player_theme_fullscreen", "全屏"),
-                        tr("player_theme_material", "Material"),
-                        tr("player_theme_one", "One"),
-                    ), state.theme.ordinal, backdrop = LocalToolbarBackdrop.current) { index ->
-                    store.update { it.copy(theme = PlayerTheme.entries[index]) }
+                val builtInThemes = listOf(
+                    tr("player_theme_aurora", "流光"),
+                    tr("player_theme_aurora_blur", "流光模糊"),
+                    tr("player_theme_blur", "模糊"),
+                    tr("player_theme_color", "颜色"),
+                    tr("player_theme_fullscreen", "全屏"),
+                    tr("player_theme_material", "Material"),
+                    tr("player_theme_one", "One"),
+                )
+                val themeItems = builtInThemes + enabledThemePlugins.map {
+                    stripParentheticalSuffix(it.manifest.localizedName(I18n.language))
+                }
+                val selectedThemeIndex = workshopState.selectedThemePluginId?.let { selectedId ->
+                    val idx = enabledThemePlugins.indexOfFirst { it.manifest.id == selectedId }
+                    if (idx >= 0) builtInThemes.size + idx else null
+                } ?: state.theme.ordinal
+                GlassDropdownPreference(
+                    tr("player_interface_theme", "界面主题"),
+                    themeItems,
+                    selectedThemeIndex,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    if (index < builtInThemes.size) {
+                        workshopStore.selectThemePlugin(null, restoreSnapshot = false)
+                        store.update { it.copy(theme = PlayerTheme.entries[index]) }
+                    } else {
+                        val plugin = enabledThemePlugins.getOrNull(index - builtInThemes.size) ?: return@GlassDropdownPreference
+                        workshopStore.selectThemePlugin(plugin.manifest.id)
+                    }
                 }
                 GlassDropdownPreference(
                     tr("player_color_theme", "颜色主题"),
@@ -142,9 +177,21 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
                 ) { index ->
                     store.update { it.copy(glowProgress = GlowProgressStyle.entries[index]) }
                 }
-                GlassDropdownPreference(tr("player_special_effect", "特殊效果"),
-                    playerWeatherLabels(),
-                    state.weather.ordinal, backdrop = LocalToolbarBackdrop.current) { index -> store.update { it.copy(weather = PlayerWeather.entries[index]) } }
+                val effects = playerWeatherLabels() + tr("player_effect_weather", "天气")
+                GlassDropdownPreference(tr("player_special_effect", "特殊效果"), effects,
+                    if (state.weatherSettings.enabled) effects.lastIndex else state.weather.ordinal,
+                    backdrop = LocalToolbarBackdrop.current,
+                ) { index ->
+                    if (index == effects.lastIndex) showWeather = true
+                    else store.update { it.copy(weather = PlayerWeather.entries[index], weatherSettings = it.weatherSettings.copy(enabled = false)) }
+                }
+                BlurAnimatedVisibility(state.weatherSettings.enabled, label = "weather-settings") {
+                    val weather = state.weatherSettings
+                    Preference(tr("player_weather_settings", "天气设置"),
+                        if (weather.mode == WeatherMode.MANUAL) weather.style.label() else weather.mode.label()) {
+                        showWeather = true
+                    }
+                }
                 GlassDropdownPreference(tr("player_cover_animation", "切歌时的封面动画"),
                     listOf(tr("default", "默认"), tr("player_cover_card", "卡片"), tr("player_theme_blur", "模糊"), tr("player_cover_cover", "覆盖"),
                         tr("player_cover_page", "翻页"), tr("player_cover_stack", "堆叠"), tr("player_cover_vertical_flip", "垂直翻转"), tr("player_cover_horizontal_flip", "水平翻转")),

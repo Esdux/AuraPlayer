@@ -23,10 +23,12 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.compose.runtime.*
 import btm.m.auraplayer.data.*
+import btm.m.auraplayer.lyrics.CUSTOM_LYRIC_SCALE_RANGE
 import btm.m.auraplayer.lyrics.LlmTranslationCacheEntry
 import btm.m.auraplayer.lyrics.LlmTranslationConfig
 import btm.m.auraplayer.lyrics.LlmTranslator
 import btm.m.auraplayer.playback.PlaybackService
+import btm.m.auraplayer.playback.PLAYBACK_SPEED_RANGE
 import btm.m.auraplayer.playback.SleepTimerEnd
 import btm.m.auraplayer.tags.AudioTagFiles
 import btm.m.auraplayer.tags.LocalAudioTags
@@ -174,8 +176,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricPreferences = btm.m.auraplayer.lyrics.LyricPreferences(application)
     val lyricReaderPreferences = btm.m.auraplayer.lyrics.LyricReaderPreferences(application)
     var lyricSize by mutableStateOf(lyricPreferences.size); private set
+    internal var usesCustomLyricScale by mutableStateOf(lyricPreferences.usesCustomScale); private set
+    internal var customLyricScale by mutableFloatStateOf(lyricPreferences.customScale); private set
+    internal val playerLyricScale: Float
+        get() = if (usesCustomLyricScale) btm.m.auraplayer.lyrics.LyricSize.REGULAR.scale * customLyricScale else lyricSize.scale
+
     fun changeLyricSize(value: btm.m.auraplayer.lyrics.LyricSize) {
         lyricSize = value; lyricPreferences.size = value
+        usesCustomLyricScale = false
+    }
+    internal fun changeCustomLyricScale(value: Float) {
+        if (value !in CUSTOM_LYRIC_SCALE_RANGE || (usesCustomLyricScale && value == customLyricScale)) return
+        lyricPreferences.customScale = value
+        customLyricScale = value
+        usesCustomLyricScale = true
     }
     fun rememberSongForLyrics(song: btm.m.auraplayer.data.Song) { knownSongs[song.key] = song }
     fun songForLyrics(key: String): btm.m.auraplayer.data.Song? = knownSongs[key] ?: current?.takeIf { it.key == key }
@@ -189,6 +203,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     var qualityError by mutableStateOf(false); private set
     var qualityDetails by mutableStateOf<List<btm.m.auraplayer.playback.CloudQuality>>(emptyList()); private set
     var playbackSpeed by mutableFloatStateOf(playbackPreferences.speed); private set
+    internal var usesCustomPlaybackSpeed by mutableStateOf(playbackPreferences.usesCustomSpeed); private set
     var sleepRemaining by mutableLongStateOf(0L); private set
     internal var sleepTimerEnd by mutableStateOf<SleepTimerEnd?>(null); private set
     var downloadBusy by mutableStateOf(false); private set
@@ -237,6 +252,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         lyricShareDraft = null
         lyricShareInitialIndex = index
     }
+    internal fun prepareLyricShareFromReader(song: Song, lines: List<btm.m.auraplayer.lyrics.LyricLine>, index: Int) {
+        lyricShareDraft = LyricShareDraft(song, lines, startInPosterStudio = false)
+        lyricShareInitialIndex = index
+    }
     fun prepareLyricShareFromBookmark(bookmark: LyricBookmark) {
         val resolvedSong = resolveSongForBookmark(bookmark)
         lyricShareInitialIndex = -1
@@ -247,7 +266,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             note = bookmark.note.trim(),
         )
     }
-    fun clearLyricShareDraft() { lyricShareDraft = null }
+    internal fun clearLyricShareDraft(draft: LyricShareDraft) {
+        if (lyricShareDraft === draft) lyricShareDraft = null
+    }
     fun resolveSongForBookmark(bookmark: LyricBookmark): Song =
         songs.firstOrNull { it.key == bookmark.songKey }
             ?: knownSongs[bookmark.songKey]
@@ -779,6 +800,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         refreshDownloadedSongs()
         downloadsPreferences.registerOnSharedPreferenceChangeListener(downloadsListener)
         viewModelScope.launch {
+            var lastWorkshopLocalRev = app.workshop.state.value.localLibraryRevision
+            app.workshop.state.collect { ws ->
+                if (ws.localLibraryRevision != lastWorkshopLocalRev) {
+                    lastWorkshopLocalRev = ws.localLibraryRevision
+                    refreshLibrary()
+                }
+            }
+        }
+        viewModelScope.launch {
             app.llmTranslation.revision.drop(1).collect {
                 lyricRepository.clear()
                 btm.m.auraplayer.lyrics.LlmTranslator.clearMemoryCache()
@@ -977,8 +1007,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 val blockedUris = withContext(Dispatchers.IO) { blockedSongsStore.blockedUris() }
                 val scanned = if (hasPermission) MediaLibrary(app).scan(settings.value, blockedUris) else emptyList()
                 val manual = withContext(Dispatchers.IO) { ManualImportStore(app).load() }
+                val workshopMounted = withContext(Dispatchers.IO) { app.workshop.loadMountedLocalSongs() }
                 manualImportCount = manual.size
-                val merged = mergeSongLists(scanned, manual).filterNot { it.uri in blockedUris }
+                val merged = mergeSongLists(mergeSongLists(scanned, manual), workshopMounted).filterNot { it.uri in blockedUris }
                 songs = merged
                 updateSortedSongs()
                 if (error == tr("scan_error", "读取音乐失败，请重新扫描")) error = null
@@ -988,12 +1019,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             catch (_: SecurityException) {
                 hasPermission = false
                 val blockedUris = withContext(Dispatchers.IO) { blockedSongsStore.blockedUris() }
-                val manual = withContext(Dispatchers.IO) { ManualImportStore(app).load() }.filterNot { it.uri in blockedUris }
+                val manual = withContext(Dispatchers.IO) { ManualImportStore(app).load() }
+                val workshopMounted = withContext(Dispatchers.IO) { app.workshop.loadMountedLocalSongs() }
                 manualImportCount = manual.size
-                songs = manual
+                val fallback = mergeSongLists(manual, workshopMounted).filterNot { it.uri in blockedUris }
+                songs = fallback
                 updateSortedSongs()
-                knownSongs.putAll(manual.associateBy { it.key })
-                onComplete?.invoke(manual.size)
+                knownSongs.putAll(fallback.associateBy { it.key })
+                onComplete?.invoke(fallback.size)
             }
             catch (e: Exception) { android.util.Log.e("AuraMediaLibrary", "MediaStore scan failed", e); error = tr("scan_error", "读取音乐失败，请重新扫描") }
             finally { scanning = false }
@@ -1043,7 +1076,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         false
                     }
                 }
-                val merged = mergeSongLists(retained + result.folderSongs, manual).filterNot { it.uri in blockedUris }
+                val workshopMounted = withContext(Dispatchers.IO) { app.workshop.loadMountedLocalSongs() }
+                val merged = mergeSongLists(mergeSongLists(retained + result.folderSongs, manual), workshopMounted).filterNot { it.uri in blockedUris }
                 songs = merged
                 updateSortedSongs()
                 if (error == tr("scan_error", "读取音乐失败，请重新扫描")) error = null
@@ -1200,13 +1234,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 appendQueryParameter("quality", targetQuality.level)
                 if (manualQuality) appendQueryParameter("manual", "1")
             }.build().toString()
-        } else song.uri
+        } else {
+            song.workshopPluginId?.let { WorkshopClient.mediaUri(it, song.uri) } ?: song.uri
+        }
         return MediaItem.Builder().setMediaId(song.key).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
             .setExtras(android.os.Bundle().apply {
                 putLong("albumId", song.albumId); putLong("artistId", song.artistId)
                 putLong("sourceId", if (sourceId > 0L) sourceId else song.albumId)
                 putString("artists", encodeSongArtists(song.artists))
+                if (song.workshopPluginId != null) putString("provider", song.provider)
                 if (song.albumRemoteId.isNotEmpty()) putString("albumRemoteId", song.albumRemoteId)
             })
             .setDurationMs(song.duration).setArtworkUri(song.artwork.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)).build()).build()
@@ -1256,7 +1293,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             uri = cleanUri,
             artwork = md.artworkUri?.toString().orEmpty(), cloud = cloud,
             artists = decodeSongArtists(md.extras?.getString("artists")),
-            provider = if (isQq) PROVIDER_QQ else "", albumRemoteId = md.extras?.getString("albumRemoteId").orEmpty())
+            provider = if (isQq) PROVIDER_QQ else md.extras?.getString("provider").orEmpty(),
+            albumRemoteId = md.extras?.getString("albumRemoteId").orEmpty())
     }
     private fun loadLyrics(song: Song?) {
         if (lyricKey == song?.key) return
@@ -1644,10 +1682,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
     fun refreshDownloadedSongs() { downloadedSongs = btm.m.auraplayer.download.MusicDownloads.downloadedSongs(app) }
-    fun changePlaybackSpeed(value: Float) {
-        if (value !in listOf(.5f, .75f, 1f, 1.5f, 2f, 3f)) return
-        controller?.setPlaybackSpeed(value)
-        playbackPreferences.speed = value; playbackSpeed = value
+    internal fun selectCustomPlaybackSpeed() {
+        if (!usesCustomPlaybackSpeed) changePlaybackSpeed(playbackPreferences.customSpeed, custom = true)
+    }
+
+    internal fun changePlaybackSpeed(value: Float, custom: Boolean) {
+        if (value !in PLAYBACK_SPEED_RANGE || (value == playbackSpeed && custom == usesCustomPlaybackSpeed)) return
+        playbackPreferences.setSpeed(value, custom)
+        usesCustomPlaybackSpeed = custom
+        if (value != playbackSpeed) controller?.setPlaybackSpeed(value)
+        playbackSpeed = value
     }
     fun setSleepTimer(minutes: Int) {
         PlaybackService.activeInstance?.setSleepTimerEnd(null)
@@ -1765,6 +1809,19 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val credit = if (artist && song.isQq) song.artists.firstOrNull { it.id == id } else null
         val title = if (artist) credit?.name ?: song.artist else song.album
         val source = if (artist) "artist" else "album"
+        song.workshopPluginId?.let { pluginId ->
+            if (title.isBlank()) return
+            val nextKey = "workshop:$pluginId:$source:$title"
+            if (collection?.key == nextKey) return
+            val tracks = (sequenceOf(song) + songs.asSequence() + knownSongs.values.asSequence())
+                .filter { it.workshopPluginId == pluginId }
+                .filter {
+                    if (artist) it.creditedArtists().any { credit -> credit.name.equals(title, ignoreCase = true) }
+                    else it.album.equals(title, ignoreCase = true)
+                }.distinctBy { it.key }.toList()
+            pushCollection(MusicCollection(nextKey, title, if (artist) "" else song.artist, tracks, song.artwork), null)
+            return
+        }
         val nextKey = "${if (song.cloud) "cloud:" else ""}$source:${if (song.isQq) "qq:" else ""}$id"
         if (collection?.key == nextKey || song.cloud && (!cloudEnabled || id <= 0)) return
         if (!song.cloud) {
@@ -2294,7 +2351,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun isFavorite(song: Song): Boolean =
         btm.m.auraplayer.data.FavoriteBridge.isFavoriteUnified(getApplication(), song, favoriteSnapshot())
     fun toggleFavorite(song: Song) {
-        if (!song.netease) { history.toggle(song); return }
+        if (!song.netease) {
+            history.toggle(song)
+            return
+        }
         val user = account ?: run { error = tr("login_required", "请先登录网易云音乐"); return }
         if (!liking.add(song.id)) return
         val generation = cloudGeneration
@@ -2512,6 +2572,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun addSongsToLocalPlaylist(playlistId: String, tracks: List<Song>) {
         val keys = tracks.filter { !it.cloud }.map { it.key }.distinct()
         if (keys.isEmpty()) return
+        history.saveWorkshopSongs(tracks)
         history.savePlaylists(history.playlists().map { playlist ->
             if (playlist.id == playlistId) playlist.copy(songKeys = (playlist.songKeys + keys).distinct()) else playlist
         })
@@ -2521,7 +2582,22 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = name.trim()
         val keys = tracks.filter { !it.cloud }.map { it.key }.distinct()
         if (trimmed.isEmpty()) return
+        history.saveWorkshopSongs(tracks)
         history.savePlaylists(history.playlists() + LocalPlaylist(java.util.UUID.randomUUID().toString(), trimmed, keys))
+    }
+
+    internal fun savedWorkshopSongs(keys: Iterable<String>): List<Song> {
+        val enabledIds = app.workshop.state.value.installed.filter { it.enabled }.map { it.manifest.id }.toSet()
+        if (enabledIds.isEmpty()) return emptyList()
+        val blockedUris = blockedSongsStore.blockedUris()
+        return keys.mapNotNull(history::savedWorkshopSong)
+            .filter { it.workshopPluginId in enabledIds && it.uri !in blockedUris }
+    }
+
+    internal fun localPlaylistTracks(playlist: LocalPlaylist): List<Song> {
+        val songsByKey = songs.associateBy { it.key }
+        val saved = savedWorkshopSongs(playlist.songKeys.filterNot(songsByKey::containsKey)).associateBy { it.key }
+        return playlist.songKeys.mapNotNull { songsByKey[it] ?: saved[it] }.distinctBy { it.key }
     }
 
     fun removeSongsFromLocalPlaylist(playlistId: String, songKeys: Set<String>) {
@@ -2576,7 +2652,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     internal fun uploadLocalSongsToNetease(songs: List<Song>): Boolean {
         if (!showLocalCloudUpload) return false
-        return uploadToNeteaseCloud(songs.filterNot(Song::cloud).map { Uri.parse(it.uri) to it })
+        return uploadToNeteaseCloud(songs.filter { !it.cloud && it.workshopPluginId == null }.map { Uri.parse(it.uri) to it })
     }
 
     internal fun uploadFilesToNeteaseCloud(uris: List<Uri>) {

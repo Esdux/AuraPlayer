@@ -745,6 +745,7 @@ fun RearPlayerScreen(
                             lyrics = model.lyrics,
                             position = model.position,
                             playing = model.playing,
+                            playbackSpeed = model.playbackSpeed,
                             showTranslation = rearConfig.showTranslation,
                             showPronunciation = rearConfig.showPronunciation,
                             lyricScale = rearConfig.lyricSize.scale,
@@ -1031,6 +1032,7 @@ private fun RearEmbeddedLyricView(
     lyrics: List<LyricLine>,
     position: Long,
     playing: Boolean,
+    playbackSpeed: Float,
     showTranslation: Boolean,
     showPronunciation: Boolean,
     lyricScale: Float,
@@ -1082,7 +1084,7 @@ private fun RearEmbeddedLyricView(
                 horizontalPaddingDp = 0f,
                 lyricSmartWrap = lyricSmartWrap,
             )
-            view.position(position, playing)
+            view.position(position, playing, playbackSpeed)
         },
     )
 }

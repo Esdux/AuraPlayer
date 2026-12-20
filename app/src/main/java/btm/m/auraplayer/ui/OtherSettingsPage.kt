@@ -36,6 +36,9 @@ internal fun OtherSettingsPage(model: AuraViewModel, padding: PaddingValues, ope
                         onCheckedChange = { checked -> model.updateSettings { it.copy(autoPlayOnLaunch = checked) } },
                     )
                 }
+                SettingsHighlightItem("app_logs") {
+                    Preference(tr("app_logs", "运行日志")) { open("app_logs") }
+                }
                 SettingsHighlightItem("haptic_strength") {
                     GlassDropdownPreference(
                         title = hapticTitle,

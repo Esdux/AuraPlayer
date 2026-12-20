@@ -9,9 +9,10 @@ import org.json.JSONObject
 
 internal val homeContentSources = listOf("local", "netease", PROVIDER_QQ)
 
-internal fun normalizeHomeContent(value: String?) = when (value) {
-    "cloud", "netease" -> "netease"
-    PROVIDER_QQ -> PROVIDER_QQ
+internal fun normalizeHomeContent(value: String?) = when {
+    value == "cloud" || value == "netease" -> "netease"
+    value == PROVIDER_QQ -> PROVIDER_QQ
+    value != null && value.startsWith("workshop:") && value.length > "workshop:".length -> value
     else -> "local"
 }
 
@@ -338,6 +339,20 @@ enum class LiquidGlassVersion(val number: Int) {
     }
 }
 
+enum class LauncherIconMode(val preferenceValue: String) {
+    SYSTEM("system"),
+    LIGHT("light"),
+    DARK("dark");
+
+    fun usesDarkIcon(systemDark: Boolean): Boolean =
+        this == DARK || (this == SYSTEM && systemDark)
+
+    companion object {
+        fun fromPreference(value: String?): LauncherIconMode =
+            entries.firstOrNull { it.preferenceValue == value } ?: SYSTEM
+    }
+}
+
 enum class SettingsIconFamily(val preferenceValue: String) {
     HYPER_OS("hyper_os"),
     IOS("ios");
@@ -400,6 +415,7 @@ data class Appearance(
     val predictive: Boolean = true,
     val maxBackProgress: Float = .9f,
     val theme: String = "system",
+    val launcherIconMode: LauncherIconMode = LauncherIconMode.SYSTEM,
     val uiStyle: String = "hyper",
     val colorExtractionMode: ColorExtractionMode = ColorExtractionMode.OFF,
     val color: String = "system",
@@ -599,6 +615,7 @@ class AuraSettings(context: Context) {
             predictive = prefs.getBoolean("predictive", true),
             maxBackProgress = prefs.getFloat("backMaximum", .9f).coerceIn(.1f, 1f),
             theme = prefs.getString("theme", "system")!!,
+            launcherIconMode = LauncherIconMode.fromPreference(prefs.getString("launcherIconMode", null)),
             uiStyle = normalizeUiStyle(prefs.getString("uiStyle", "hyper")),
             colorExtractionMode = ColorExtractionMode.fromPref(
                 raw = prefs.getString("colorExtractionMode", null),
@@ -624,7 +641,9 @@ class AuraSettings(context: Context) {
             hdrCoverArt = prefs.getBoolean("hdrCoverArt", false),
             hdrControlPeakGain = prefs.getFloat("hdrControlPeakGain", DEFAULT_HDR_PEAK_GAIN)
                 .takeIf { it in HDR_PEAK_GAIN_RANGE } ?: DEFAULT_HDR_PEAK_GAIN,
-            cloudSource = prefs.getString("cloudSource", "all")!!.takeIf { it in setOf("netease", "qq", "all") } ?: "all",
+            cloudSource = prefs.getString("cloudSource", "all")!!.takeIf {
+                it in setOf("netease", "qq", "all") || (it.startsWith("workshop:") && it.length > "workshop:".length)
+            } ?: "all",
             cloudSearchSource = normalizeCloudSearchSource(prefs.getString("cloudSearchSource", null), prefs.getString("cloudSource", "all")),
             cloudDisabled = prefs.getBoolean("cloudDisabled", false),
             heartbeatEnabled = prefs.getBoolean("heartbeatEnabled", true),
@@ -707,6 +726,7 @@ class AuraSettings(context: Context) {
             .putBoolean("autoPlayOnLaunch", v.autoPlayOnLaunch)
             .putBoolean("predictive", v.predictive).putFloat("backMaximum", v.maxBackProgress)
             .putString("theme", v.theme).putString("uiStyle", v.uiStyle)
+            .putString("launcherIconMode", v.launcherIconMode.preferenceValue)
             .putString("colorExtractionMode", v.colorExtractionMode.prefValue)
             .putBoolean("monet", v.colorExtractionMode == ColorExtractionMode.MONET)
             .putString("color", v.color)
@@ -1034,8 +1054,31 @@ class LibraryHistory(context: Context) {
     private val prefs = context.getSharedPreferences("aura.library", Context.MODE_PRIVATE)
     var revision by mutableStateOf(0); private set
     fun favorites(): Set<String> = prefs.getStringSet("favorites", emptySet())!!.toSet()
+    internal fun saveWorkshopSongs(tracks: List<Song>) {
+        val editor = prefs.edit()
+        tracks.forEach { song ->
+            val pluginId = song.workshopPluginId ?: return@forEach
+            editor.putString("workshopSong.${song.key}", JSONObject()
+                .put("id", song.id).put("title", song.title).put("artist", song.artist).put("album", song.album)
+                .put("duration", song.duration).put("uri", song.uri).put("artwork", song.artwork)
+                .put("provider", "workshop:$pluginId").put("fileName", song.fileName).toString())
+        }
+        editor.apply()
+    }
+    internal fun savedWorkshopSong(key: String): Song? {
+        val raw = prefs.getString("workshopSong.$key", null) ?: return null
+        return runCatching {
+            val json = JSONObject(raw)
+            Song(
+                json.getLong("id"), json.optString("title"), json.optString("artist"), json.optString("album"),
+                duration = json.optLong("duration"), uri = json.getString("uri"), artwork = json.optString("artwork"),
+                provider = json.getString("provider"), fileName = json.optString("fileName"),
+            )
+        }.getOrNull()
+    }
     fun toggle(song: Song) {
         val old = favorites()
+        if (song.key !in old && song.workshopPluginId != null) saveWorkshopSongs(listOf(song))
         prefs.edit().putStringSet("favorites", if (song.key in old) old - song.key else old + song.key).apply()
         revision++
     }

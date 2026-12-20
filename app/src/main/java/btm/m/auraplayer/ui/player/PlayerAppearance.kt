@@ -119,6 +119,7 @@ internal fun PlayerThemeBackground(
     useOklab: Boolean = false,
     oklabPaletteIndex: Int = 0,
     seed: Int? = null,
+    weatherScene: WeatherScene? = null,
 ) {
     val advancedMaterial = btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current
     // Keep decoded pixels outside the theme Crossfade and outside Coil's loading state. A new
@@ -206,10 +207,11 @@ internal fun PlayerThemeBackground(
         (compactProgress * (1f - queueBlend)).coerceIn(0f, 1f)
     }
     var phase by remember { mutableFloatStateOf(0f) }
+    val preset = if (config.weatherSettings.enabled) PlayerWeather.NONE else config.weather
     // key 只留效果本身的开关：visible/animate 会随播放状态与交互变化，
     // 放进 key 会让点按/暂停时 effect 重启，特效从头闪一帧（表现为「卡一下」）
-    LaunchedEffect(usesFlowingArt, usesMaterialWash, config.weather) {
-        if (!usesFlowingArt && !usesMaterialWash && config.weather == PlayerWeather.NONE) {
+    LaunchedEffect(usesFlowingArt, usesMaterialWash, preset) {
+        if (!usesFlowingArt && !usesMaterialWash && preset == PlayerWeather.NONE) {
             phase = 0f
             return@LaunchedEffect
         }
@@ -228,7 +230,6 @@ internal fun PlayerThemeBackground(
     val blur by animateFloatAsState(config.blurRadius, backgroundSpec, label = "playerBackgroundBlur")
     val materialMix by animateFloatAsState((config.materialColorMix / 100f).coerceIn(0f, 1f), backgroundSpec, label = "playerMaterialMix")
     val baseSpatialWeight = if (config.spatialLyrics) (compactProgress * (1f - queueBlend)).coerceIn(0f, 1f) else 0f
-    val ditherEffect = remember { rememberBackdropDitherRenderEffect() }
     PlayerBackgroundLayout(modifier, visibility) {
         Box(
             Modifier
@@ -268,12 +269,14 @@ internal fun PlayerThemeBackground(
                     theme == PlayerTheme.FULLSCREEN ||
                     (materialMode && (materialBg == MaterialPlayerBackground.BLUR || materialBg == MaterialPlayerBackground.AURORA_BLUR))
             }
+            val flowingArtwork = showArtwork && showAurora
+            val ditherEffect = if (flowingArtwork) remember { rememberBackdropDitherRenderEffect() } else null
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(baseColor)
                     .then(
-                        if (showArtwork && ditherEffect != null) {
+                        if (ditherEffect != null) {
                             Modifier.graphicsLayer { renderEffect = ditherEffect }
                         } else {
                             Modifier
@@ -297,16 +300,10 @@ internal fun PlayerThemeBackground(
                     )
                 }
                 if (showArtwork) {
-                    val flowing = if (bgOverride) {
-                        materialBg == MaterialPlayerBackground.AURORA_BLUR
-                    } else {
-                        theme == PlayerTheme.AURORA_BLUR ||
-                            (materialMode && materialBg == MaterialPlayerBackground.AURORA_BLUR)
-                    }
                     val full = !bgOverride && theme == PlayerTheme.FULLSCREEN
                     val radius = if (full) 40f * compactProgress else blur
                     Box(Modifier.fillMaxSize().graphicsLayer {
-                        if (flowing) {
+                        if (flowingArtwork) {
                             val maxTxFrac = 0.07f
                             val maxTyFrac = 0.055f
                             val maxRotDeg = 4f
@@ -338,7 +335,7 @@ internal fun PlayerThemeBackground(
                     val scrimColor = if (isDark) {
                         Color.Black.copy(alpha = scrimScale * when {
                             full -> .22f + .16f * compactProgress
-                            flowing -> .20f
+                            flowingArtwork -> .20f
                             else -> .28f
                         })
                     } else {
@@ -349,7 +346,7 @@ internal fun PlayerThemeBackground(
                         }
                         lightVeilBase.copy(alpha = scrimScale * when {
                             full -> .14f + .48f * compactProgress
-                            flowing -> .56f
+                            flowingArtwork -> .56f
                             else -> .64f
                         })
                     }
@@ -371,11 +368,16 @@ internal fun PlayerThemeBackground(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (config.weather != PlayerWeather.NONE) {
+        if (config.weatherSettings.enabled) {
+            val scene = weatherScene ?: rememberPlayerWeather(config.weatherSettings, animate && visible, isDark,
+                resolvePlayerBaseColor(config.theme, config.materialBackground, palette, isDark, expressive, oneUi, oklabAmbient?.surface))
+            CustomWeatherOverlay(scene)
+            if (weatherScene == null) CustomWeatherOverlay(scene, foreground = true)
+        } else if (preset != PlayerWeather.NONE) {
             // 自绘 View + Choreographer：按钮点按引起的整页重组不会推迟它的绘制。
             AndroidView(
                 factory = { ctx -> WeatherView(ctx) },
-                update = { view -> view.bind(config.weather == PlayerWeather.RAIN, isDark, config.weather == PlayerWeather.SNOW_REAL) },
+                update = { view -> view.bind(preset == PlayerWeather.RAIN, isDark, preset == PlayerWeather.SNOW_REAL) },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -789,13 +791,14 @@ internal fun CatalogNowPlayingBackground(
     fallbackDarkSurface: Boolean,
     forceHeroSurface: Boolean,
     modifier: Modifier = Modifier,
+    previewFullBackground: Boolean = false,
 ) {
     val colorStyle = btm.m.auraplayer.ui.LocalAuraColorStyle.current
     val useOklab = colorStyle.isOklab
     val palette = rememberPlayerMonetPalette(artwork)
     val seed = rememberPlayerArtworkColorSeed(artwork, useOklab)
     val tokens = rememberCatalogPlayerThemeTokens(artwork, config, fallbackDarkSurface, forceHeroSurface)
-    if (!btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current || (!forceHeroSurface && !tokens.dark)) {
+    if (!btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled.current || (!previewFullBackground && !forceHeroSurface && !tokens.dark)) {
         Box(modifier.background(tokens.surface))
         return
     }
@@ -803,7 +806,7 @@ internal fun CatalogNowPlayingBackground(
     val oneUi = rememberPlayerOneUiColors(seed, isDark = tokens.dark, useOklab = useOklab, paletteIndex = colorStyle.palette)
     val resolvedConfig = remember(config) {
         // 目录页背景只跟随界面主题，不套用播放页的独立页面背景
-        config.copy(lyricTheme = LyricTheme.BLUR, weather = PlayerWeather.NONE, backgroundOverride = false)
+        config.copy(lyricTheme = LyricTheme.BLUR, weather = PlayerWeather.NONE, weatherSettings = WeatherSettings(), backgroundOverride = false)
     }
     Box(modifier) {
         PlayerThemeBackground(
@@ -820,6 +823,7 @@ internal fun CatalogNowPlayingBackground(
             seed = seed,
             modifier = Modifier.fillMaxSize(),
         )
+        if (previewFullBackground) return@Box
         Box(
             Modifier
                 .fillMaxSize()

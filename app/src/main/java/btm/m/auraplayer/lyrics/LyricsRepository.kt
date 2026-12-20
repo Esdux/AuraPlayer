@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import btm.m.auraplayer.data.Song
+import btm.m.auraplayer.data.workshopPluginId
 import btm.m.auraplayer.playback.LyricTranslationSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -41,6 +42,7 @@ class LyricsRepository(
     private val preferEmbeddedLyricsProvider: () -> Boolean = { true },
     private val lyricLibraryProvider: () -> LyricLibraryStore? = { null },
     private val preferLyricLibraryProvider: () -> Boolean = { true },
+    private val workshopLyricsProvider: (Song) -> String? = { null },
 ) {
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
@@ -148,8 +150,17 @@ class LyricsRepository(
         } else {
             emptyList()
         }
+        val isWorkshop = song.workshopPluginId != null
+        val sourceLyrics = if (isWorkshop && libraryLines.isEmpty()) {
+            withContext(Dispatchers.IO) {
+                runCatching { workshopLyricsProvider(song)?.let(LyricParse::parse).orEmpty() }
+                    .getOrDefault(emptyList())
+            }
+        } else emptyList()
         var own = if (libraryLines.isNotEmpty()) {
             libraryLines
+        } else if (isWorkshop) {
+            sourceLyrics
         } else {
             withContext(Dispatchers.IO) {
                 if (song.cloud) readDiskLyrics(song.key) else local(song)
@@ -201,7 +212,7 @@ class LyricsRepository(
             publish(persistCloud = song.cloud)
         }
         if (own.isNotEmpty()) publish()
-        if ((fromLibrary || fromCloudDiskCache || (preferEmbedded && own.isNotEmpty())) && !wantsUpgrade) {
+        if ((fromLibrary || fromCloudDiskCache || sourceLyrics.isNotEmpty() || (preferEmbedded && own.isNotEmpty())) && !wantsUpgrade) {
             val llmConfig = llmConfigProvider()
             val llmApiKey = llmApiKeyProvider()
             if (llmConfig.enabled && !LlmLyricLanguageSupport.isSameLanguage(llmConfig, own)) {
