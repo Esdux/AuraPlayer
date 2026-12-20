@@ -75,16 +75,18 @@ final class LyricMotion {
                           boolean focused, boolean still, int ms, int start, boolean started,
                           float dt, int count, float height, float band, float blurTarget) {
         int why = 0;
+        // 退出时与歌词归位的弹簧共用同一时间尺度，滑到目标位置时渐暗正好结束。
+        float motionTau = .05f * LyricTransition.motionWeight(count, height, Math.max(1f, band));
         float eTo = focused ? 1f : 0f;
-        float e = approach(emph[i], eTo, dt, eTo > emph[i] ? .08f : .016f);
+        float e = approach(emph[i], eTo, dt, eTo > emph[i] ? .08f : motionTau);
         if (Math.abs(e - eTo) < .003f) e = eTo;
         if (e != emph[i]) { emph[i] = e; why |= 64; }
         float lTo = focused && (still || ms >= start) ? 1f : 0f;
-        float lv = approach(lit[i], lTo, dt, lTo > lit[i] ? .08f : .016f);
+        float lv = approach(lit[i], lTo, dt, lTo > lit[i] ? .08f : motionTau);
         if (Math.abs(lv - lTo) < .003f) lv = lTo;
         if (lv != lit[i]) { lit[i] = lv; why |= 64; }
         float scTo = focused ? 1f : .97f;
-        float scaleTau = .15f * LyricTransition.motionWeight(count, height, Math.max(1f, band));
+        float scaleTau = .05f * LyricTransition.motionWeight(count, height, Math.max(1f, band));
         float sc = started ? approach(scale[i], scTo, dt, scaleTau) : scale[i];
         if (Math.abs(sc - scTo) < .0005f) sc = scTo;
         if (sc != scale[i]) { scale[i] = sc; why |= 64; }

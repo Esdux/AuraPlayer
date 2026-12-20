@@ -637,6 +637,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             for (index in player.mediaItemCount - 1 downTo 0) {
                 if (player.getMediaItemAt(index).mediaId.startsWith("cloud:qq:")) player.removeMediaItem(index)
             }
+            PlaybackService.activeInstance?.resetManualNextAnchor()
         }
         if (searchCloud && settings.value.cloudSearchSource == "qq") submitSearch()
     }
@@ -652,6 +653,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             if (keep.size != player.mediaItemCount) {
                 if (current?.cloud == true) player.stop()
                 for (index in (0 until player.mediaItemCount).reversed()) if (index !in keep) player.removeMediaItem(index)
+                PlaybackService.activeInstance?.resetManualNextAnchor()
             }
         }
         resetCloudPaging()
@@ -679,8 +681,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 qualityDetails = emptyList()
                 streamInfo = current?.let(btm.m.auraplayer.playback.PlaybackStreams::forSong)
             }
-            queue = (0 until player.mediaItemCount).map { songFor(player.getMediaItemAt(it)) }
-            queueIndex = player.currentMediaItemIndex
+            syncQueue(player)
             playbackMode = when {
                 originalHeartbeatQueue != null -> HEARTBEAT_PLAYBACK_MODE
                 roamingModeActive -> ROAMING_PLAYBACK_MODE
@@ -706,12 +707,34 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            PlaybackService.activeInstance?.resetManualNextAnchor()
             knownSongs[mediaItem?.mediaId]?.let(history::record)
         }
         override fun onPlayerError(e: PlaybackException) {
             error = tr("playback_error", "播放失败，请检查文件、网络或歌曲播放权限")
         }
     }
+    /** 队列展示顺序：随机模式按 ExoPlayer 的实际 ShuffleOrder 展开，当前项也换算到显示位置。 */
+    private fun syncQueue(player: Player) {
+        val count = player.mediaItemCount
+        val order = PlaybackService.activeInstance?.shuffleOrderIndices()?.takeIf { it.size == count }
+        if (order != null) {
+            queue = order.map { songFor(player.getMediaItemAt(it)) }
+            queueIndex = order.indexOf(player.currentMediaItemIndex).takeIf { it >= 0 } ?: player.currentMediaItemIndex
+        } else {
+            queue = (0 until count).map { songFor(player.getMediaItemAt(it)) }
+            queueIndex = player.currentMediaItemIndex
+        }
+    }
+
+    /** 界面索引（随机顺序位置）换算为物理媒体索引。 */
+    private fun rawQueueIndex(player: Player, displayIndex: Int): Int? {
+        val count = player.mediaItemCount
+        if (displayIndex !in 0 until count) return null
+        val order = PlaybackService.activeInstance?.shuffleOrderIndices()?.takeIf { it.size == count }
+        return order?.getOrNull(displayIndex) ?: displayIndex
+    }
+
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) { refreshLibrary(debounce = true) }
     }
@@ -794,7 +817,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         ?: current?.takeIf { !it.cloud && it.uri == uri }
         ?: Song(0, "", "", "", uri = uri)
 
-    fun localTagsSaved(song: Song, tags: btm.m.auraplayer.tags.AudioTagDocument) {
+    fun localTagsSaved(
+        song: Song,
+        tags: btm.m.auraplayer.tags.AudioTagDocument,
+        refresh: Boolean = true,
+    ) {
         val freshVersion = System.currentTimeMillis()
         val updatedArtwork = if (!song.cloud) {
             LocalAudioArtwork.bumpVersion(song.artwork, song.uri, freshVersion)
@@ -809,6 +836,12 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             artwork = updatedArtwork,
             modified = freshVersion / 1000L,
             artists = emptyList())
+        applySongUpdate(song, updated)
+        if (refresh) refreshLibrary()
+    }
+
+    /** 同步所有内存中的歌曲副本和播放器 MediaItem，保留播放位置与播放/暂停状态。 */
+    private fun applySongUpdate(song: Song, updated: Song) {
         knownSongs[song.key] = updated
         songs = songs.map { if (it.key == song.key) updated else it }
         queue = queue.map { if (it.key == song.key) updated else it }
@@ -834,33 +867,71 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         updateSortedSongs()
-        refreshLibrary()
     }
 
-    /** 外部编辑器（Lyrico）保存后：先让 MediaStore 重新索引，再重读内嵌标签并刷新标签、歌词与封面缓存。 */
+    /** 外部编辑器（Lyrico）保存后：先直读文件更新界面，再异步重建 MediaStore 索引。 */
     fun externalTagsEdited(song: Song) {
         if (song.cloud) return
         viewModelScope.launch {
-            val document = withContext(Dispatchers.IO) {
-                val uri = runCatching { Uri.parse(song.uri) }.getOrNull() ?: return@withContext null
-                val path = runCatching {
-                    app.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use {
-                        if (it.moveToFirst()) it.getString(0) else null
-                    }
-                }.getOrNull()?.takeIf { it.isNotBlank() }
-                if (path != null) {
-                    withTimeoutOrNull(4500) {
-                        suspendCancellableCoroutine<Unit> { continuation ->
-                            MediaScannerConnection.scanFile(app, arrayOf(path), null) { _, _ ->
-                                if (continuation.isActive) continuation.resume(Unit)
-                            }
+            // 不等 MediaScanner：标签和封面已经从原文件改变，直接读取才能立即反映到播放页。
+            var document = withContext(Dispatchers.IO) { readExternalTagDocument(song) }
+            if (document != null) localTagsSaved(song, document, refresh = false)
+
+            rescanExternalSong(song)
+            if (document == null) {
+                // 某些标签编辑器返回时仍短暂持有文件，扫描后重试一次，避免退回旧内存数据。
+                document = withContext(Dispatchers.IO) { readExternalTagDocument(song) }
+                document?.let { localTagsSaved(song, it, refresh = false) }
+            }
+            val needsMediaStoreFallback = document == null
+            refreshLibrary(onComplete = {
+                if (needsMediaStoreFallback) {
+                    songs.firstOrNull { it.key == song.key }?.let { applySongUpdate(song, it) }
+                }
+            })
+        }
+    }
+
+    private suspend fun readExternalTagDocument(song: Song): btm.m.auraplayer.tags.AudioTagDocument? {
+        repeat(3) { attempt ->
+            val session = try {
+                LocalAudioTags.load(app, song)
+            } catch (e: Exception) {
+                android.util.Log.w("AuraTags", "Could not reopen externally edited audio: ${song.uri}", e)
+                null
+            }
+            if (session != null) {
+                try {
+                    val document = runCatching { AudioTagFiles.read(session.originalFile) }.getOrNull()
+                    if (document != null) return document
+                } finally {
+                    session.close()
+                }
+            }
+            if (attempt < 2) delay(120)
+        }
+        android.util.Log.w("AuraTags", "No readable tags after external edit: ${song.uri}")
+        return null
+    }
+
+    private suspend fun rescanExternalSong(song: Song) {
+        val uri = runCatching { Uri.parse(song.uri) }.getOrNull() ?: return
+        withContext(Dispatchers.IO) {
+            val path = runCatching {
+                app.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            if (path != null) {
+                withTimeoutOrNull(3000) {
+                    suspendCancellableCoroutine<Unit> { continuation ->
+                        MediaScannerConnection.scanFile(app, arrayOf(path), null) { _, _ ->
+                            if (continuation.isActive) continuation.resume(Unit)
                         }
                     }
-                } else runCatching { app.contentResolver.notifyChange(uri, null) }
-                val session = runCatching { LocalAudioTags.load(app, song) }.getOrNull() ?: return@withContext null
-                try { runCatching { AudioTagFiles.read(session.originalFile) }.getOrNull() } finally { session.close() }
+                }
             }
-            if (document != null) localTagsSaved(song, document) else refreshLibrary()
+            runCatching { app.contentResolver.notifyChange(uri, null) }
         }
     }
     fun updateSettings(transform: (Appearance) -> Appearance) {
@@ -1007,6 +1078,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             for (index in player.mediaItemCount - 1 downTo 0) {
                 if (player.getMediaItemAt(index).mediaId in targetKeys) player.removeMediaItem(index)
             }
+            PlaybackService.activeInstance?.resetManualNextAnchor()
         }
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {
@@ -1019,6 +1091,30 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (updated != null) blockedSongs = updated
         }
+    }
+
+    /** 音频文件已从设备永久删除：立即从曲库/搜索/播放队列移除并刷新媒体库；删的是当前曲目就暂停并让播放器停在相邻曲目。 */
+    fun songDeleted(song: Song) {
+        if (song.cloud || song.uri.isBlank()) return
+        val targetUri = song.uri
+        val targetKey = song.key
+        val wasCurrent = current?.key == targetKey
+        songs = songs.filterNot { it.uri == targetUri }
+        updateSortedSongs()
+        searchResults = searchResults.filterNot { !it.cloud && it.uri == targetUri }
+        searchHits = searchHits.filterNot { it.song?.uri == targetUri }
+        controller?.let { player ->
+            val removed = mutableListOf<Int>()
+            for (index in player.mediaItemCount - 1 downTo 0) {
+                if (player.getMediaItemAt(index).mediaId == targetKey) removed += index
+            }
+            if (removed.isNotEmpty()) {
+                if (wasCurrent) player.pause()
+                for (index in removed) player.removeMediaItem(index)
+                PlaybackService.activeInstance?.resetManualNextAnchor()
+            }
+        }
+        refreshLibrary()
     }
 
     fun unblockSong(uri: String) {
@@ -1053,6 +1149,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     fun play(queue: List<Song>, start: Int = 0, shuffle: Boolean = false, sourceId: Long = 0L) {
         if (queue.isEmpty()) return
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return }
+        PlaybackService.activeInstance?.resetManualNextAnchor()
         cancelHeartbeat()
         originalHeartbeatQueue = null
         roamingModeActive = false
@@ -1064,9 +1161,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         knownSongs.putAll(queue.associateBy { it.key })
         val items = queue.map { mediaItem(it, sourceId) }
         val startIndex = if (shuffle) items.indices.random() else start.coerceIn(0, items.lastIndex)
+        val shuffleActive = shuffle || player.shuffleModeEnabled
         if (shuffle) {
             player.repeatMode = Player.REPEAT_MODE_ALL
-            player.shuffleModeEnabled = true
             playbackMode = 1
         } else {
             playbackMode = when {
@@ -1075,7 +1172,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 else -> 0
             }
         }
-        player.setMediaItems(items, startIndex, 0)
+        val handled = shuffleActive && PlaybackService.activeInstance?.setMediaItemsWithShuffle(items, startIndex, true) == true
+        if (!handled) {
+            if (shuffle) player.shuffleModeEnabled = true
+            player.setMediaItems(items, startIndex, 0)
+        }
         player.prepare()
         player.play()
     }
@@ -1118,6 +1219,16 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         knownSongs.putAll(tracks.associateBy { it.key })
         if (player.mediaItemCount == 0) { play(tracks); return }
         val next = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
+        if (PlaybackService.activeInstance?.addNext(tracks.map(::mediaItem)) == true) {
+            syncQueue(player)
+            if (!player.isPlaying) {
+                player.seekToNextMediaItem()
+                player.prepare()
+                player.play()
+            }
+            return
+        }
+        PlaybackService.activeInstance?.resetManualNextAnchor()
         player.addMediaItems(next, tracks.map(::mediaItem))
         if (!player.isPlaying) {
             player.seekToDefaultPosition(next)
@@ -1266,6 +1377,14 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    /** 自动升级/格式优先级改动后，清掉当前歌曲的歌词缓存并立即重取。 */
+    fun reloadLyricsForSourceSettings() {
+        lyricRepository.clear()
+        current?.let { activeSong ->
+            lyricKey = null
+            loadLyrics(activeSong)
+        }
+    }
     fun notifyLlmTranslationCacheChanged(songKey: String? = null) {
         LlmTranslator.clearMemoryCache()
         if (songKey == null) lyricRepository.clear() else lyricRepository.invalidate(songKey)
@@ -1281,10 +1400,26 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         controller?.seekTo(target)
         position = target
     }
-    fun queueTo(index: Int) { controller?.let { if (index in 0 until it.mediaItemCount) { it.seekToDefaultPosition(index); it.play() } } }
-    fun removeQueue(index: Int) { controller?.let { if (index in 0 until it.mediaItemCount) it.removeMediaItem(index) } }
-    fun moveQueue(from: Int, to: Int) { controller?.let {
-        if (from in 0 until it.mediaItemCount && to in 0 until it.mediaItemCount && from != to) it.moveMediaItem(from, to)
+    fun queueTo(index: Int) { controller?.let { player ->
+        val raw = rawQueueIndex(player, index) ?: return@let
+        PlaybackService.activeInstance?.resetManualNextAnchor()
+        player.seekToDefaultPosition(raw)
+        player.play()
+    } }
+    fun removeQueue(index: Int) { controller?.let { player ->
+        val raw = rawQueueIndex(player, index) ?: return@let
+        PlaybackService.activeInstance?.resetManualNextAnchor()
+        player.removeMediaItem(raw)
+    } }
+    fun moveQueue(from: Int, to: Int) { controller?.let { player ->
+        val count = player.mediaItemCount
+        if (from !in 0 until count || to !in 0 until count || from == to) return@let
+        PlaybackService.activeInstance?.resetManualNextAnchor()
+        if (player.shuffleModeEnabled && PlaybackService.activeInstance?.moveShuffleItem(from, to) == true) {
+            syncQueue(player)
+        } else {
+            player.moveMediaItem(from, to)
+        }
     } }
     fun cyclePlaybackMode() {
         val player = controller ?: return
@@ -1297,7 +1432,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 playbackMode = 0
                 setListRepeat(player)
             }
-            playbackMode == 0 -> { player.repeatMode = Player.REPEAT_MODE_ALL; player.shuffleModeEnabled = true }
+            playbackMode == 0 -> {
+                player.repeatMode = Player.REPEAT_MODE_ALL
+                if (PlaybackService.activeInstance?.enableShuffleAndRebuild() != true) {
+                    player.shuffleModeEnabled = true
+                    PlaybackService.activeInstance?.rebuildShuffleOrder()
+                }
+            }
             playbackMode == 1 -> { player.shuffleModeEnabled = false; player.repeatMode = Player.REPEAT_MODE_ONE }
             lastExitedRoamingAtMs > 0L && android.os.SystemClock.elapsedRealtime() - lastExitedRoamingAtMs <= 10_000L -> {
                 lastExitedRoamingAtMs = 0L
@@ -1319,6 +1460,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private fun setListRepeat(player: Player) {
         player.shuffleModeEnabled = false
         player.repeatMode = Player.REPEAT_MODE_ALL
+        PlaybackService.activeInstance?.resetManualNextAnchor()
     }
     fun refreshQualities() {
         val song = current?.takeIf { it.cloud } ?: return
@@ -1460,17 +1602,35 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (next) player.play() else player.pause()
     }
     fun pausePlayback() { controller?.let { if (it.playWhenReady || it.isPlaying) it.pause() } }
-    fun next() { controller?.seekToNextMediaItem() }
-    fun previous() { controller?.seekToPrevious() }
+    fun next() {
+        val player = controller ?: return
+        player.seekToNextMediaItem()
+        player.play()
+        playing = true
+    }
+
+    fun previous() {
+        val player = controller ?: return
+        player.seekToPrevious()
+        player.play()
+        playing = true
+    }
     fun enqueueNext(song: Song) {
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return }
         if (player.mediaItemCount == 0) { play(listOf(song)); return }
         knownSongs[song.key] = song
-        player.addMediaItem((player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount), mediaItem(song))
+        val item = mediaItem(song)
+        if (PlaybackService.activeInstance?.addNext(listOf(item)) == true) {
+            syncQueue(player)
+            return
+        }
+        PlaybackService.activeInstance?.resetManualNextAnchor()
+        player.addMediaItem((player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount), item)
     }
     fun enqueue(song: Song) {
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return }
         knownSongs[song.key] = song
+        PlaybackService.activeInstance?.prepareAppend()
         player.addMediaItem(mediaItem(song))
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
     }
@@ -1478,6 +1638,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         if (tracks.isEmpty()) return false
         val player = controller ?: run { error = tr("player_connecting", "播放服务正在连接，请稍后重试"); return false }
         knownSongs.putAll(tracks.associateBy { it.key })
+        PlaybackService.activeInstance?.prepareAppend()
         player.addMediaItems(tracks.map(::mediaItem))
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         return true
@@ -1937,6 +2098,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (originalHeartbeatQueue == null && cloudQueue === content && newSongs.isNotEmpty()) {
                     val srcId = content.playlist.id.takeIf { content.source in setOf("playlist", "album") } ?: 0L
+                    PlaybackService.activeInstance?.prepareAppend()
                     controller?.addMediaItems(newSongs.map { mediaItem(it, srcId) })
                 }
             } catch (e: CancellationException) { throw e }
@@ -2641,6 +2803,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 val fresh = tracks.filter { it.key !in existingIds }
                 if (fresh.isNotEmpty()) {
                     knownSongs.putAll(fresh.associateBy { it.key })
+                    PlaybackService.activeInstance?.prepareAppend()
                     player.addMediaItems(fresh.map(::mediaItem))
                 }
             } finally {

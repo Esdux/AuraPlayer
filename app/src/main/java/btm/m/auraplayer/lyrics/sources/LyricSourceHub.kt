@@ -64,6 +64,8 @@ object LyricSourceHub {
         /** 本地文件路径：酷狗 hash 搜索用，在线曲目可为空 */
         filePath: String? = null,
         budgetMs: Long = BUDGET_MS,
+        /** 用户设置的格式优先级：同分候选之间按它再裁决。 */
+        formatPriority: List<LyricFormat> = LyricFormat.DEFAULT_PRIORITY,
     ): Pick? = coroutineScope {
         val started = SystemClock.elapsedRealtime()
         val qq = async { QqLyricSource.fetch(title, artist, album, durationMs, qqId) }
@@ -91,7 +93,7 @@ object LyricSourceHub {
             LyricSourceResult.logLine(payload.result)
             rows.add(name to payload)
         }
-        pick(rows, durationMs)
+        pick(rows, durationMs, formatPriority)
     }
 
     /**
@@ -134,12 +136,17 @@ object LyricSourceHub {
         rows
     }
 
-    private fun pick(rows: List<Pair<String, LyricSourcePayload>>, durationMs: Long): Pick? {
+    private fun pick(
+        rows: List<Pair<String, LyricSourcePayload>>,
+        durationMs: Long,
+        formatPriority: List<LyricFormat>,
+    ): Pick? {
         if (rows.isEmpty()) {
             Log.w(TAG, "picked=none (no source answered)")
             return null
         }
         var best: Pick? = null
+        var bestCandidate: LyricCandidate? = null
         for ((name, payload) in rows) {
             val result = payload.result
             val format = LyricFormat.fromName(result.format) ?: LyricFormat.sniff(result.text)
@@ -163,7 +170,9 @@ object LyricSourceHub {
                     " wordByWord=" + result.hasWordByWord + " lines=" + result.lineCount +
                     " score=" + candidate.score.explain(),
             )
-            if (best == null || candidate.score.total > best.score.total) {
+            val current = bestCandidate
+            if (current == null || compareCandidates(candidate, current, formatPriority) < 0) {
+                bestCandidate = candidate
                 best = Pick(payload, format, candidate.score)
             }
         }

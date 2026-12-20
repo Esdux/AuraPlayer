@@ -26,6 +26,7 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -84,6 +85,201 @@ class PlaybackService : MediaSessionService() {
     private val playbackPreferences by lazy { PlaybackPreferences(this) }
     private var sleepTimer: PlaybackSleepTimer? = null
     internal val sleepTimerEnd: SleepTimerEnd? get() = sleepTimer?.end
+
+    internal fun shuffleOrderIndices(): IntArray? = playerInstance?.let(::shuffleOrderIndices)
+
+    private fun shuffleOrderIndices(player: ExoPlayer): IntArray? {
+        val count = player.mediaItemCount
+        if (count <= 0) return null
+        if (!player.shuffleModeEnabled) return IntArray(count) { it }
+        val order = player.shuffleOrder
+        if (order.length != count) return null
+        val result = IntArray(count)
+        val seen = BooleanArray(count)
+        var index = order.firstIndex
+        var position = 0
+        while (index in 0 until count && !seen[index] && position < count) {
+            seen[index] = true
+            result[position++] = index
+            index = order.getNextIndex(index)
+        }
+        return if (position == count) result else null
+    }
+
+    /**
+     * 播放或切换随机模式后，把 ExoPlayer 生成的默认随机顺序换成可增量插入的顺序。
+     * 之后 addMediaItems 不再重建随机列表。
+     */
+    internal fun adoptInsertableShuffleOrder() {
+        playerInstance?.let(::adoptInsertableShuffleOrder)
+    }
+
+    private fun adoptInsertableShuffleOrder(player: ExoPlayer) {
+        if (!player.shuffleModeEnabled) return
+        if (player.shuffleOrder is InsertableShuffleOrder) return
+        val order = shuffleOrderIndices(player) ?: return
+        player.setShuffleOrder(InsertableShuffleOrder(order))
+    }
+
+    /** 列表播放时直接在服务端设置队列并生成随机顺序，避免 MediaController 异步竞态。 */
+    internal fun setMediaItemsWithShuffle(items: List<MediaItem>, startIndex: Int, shuffle: Boolean): Boolean {
+        val player = playerInstance ?: return false
+        if (items.isEmpty()) return false
+        if (shuffle) {
+            player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+            player.shuffleModeEnabled = true
+        }
+        player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0)
+        if (shuffle) {
+            player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(items.size, System.nanoTime()))
+            adoptInsertableShuffleOrder(player)
+        }
+        resetManualNextAnchor()
+        return true
+    }
+
+    /** 切换到随机模式时直接生成新随机顺序。 */
+    internal fun enableShuffleAndRebuild(): Boolean {
+        val player = playerInstance ?: return false
+        val count = player.mediaItemCount
+        if (count <= 0) return false
+        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+        player.shuffleModeEnabled = true
+        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(count, System.nanoTime()))
+        adoptInsertableShuffleOrder(player)
+        resetManualNextAnchor()
+        return true
+    }
+
+    /** 仅在列表播放或切换到随机模式时调用：生成全新的随机顺序并包装成可增量插入版本。 */
+    internal fun rebuildShuffleOrder() {
+        val player = playerInstance ?: return
+        if (!player.shuffleModeEnabled) player.shuffleModeEnabled = true
+        val count = player.mediaItemCount
+        if (count <= 0) return
+        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(count, System.nanoTime()))
+        adoptInsertableShuffleOrder(player)
+        resetManualNextAnchor()
+    }
+
+    private var manualNextAnchor = -1
+    private var manualNextAnchorKey: String? = null
+
+    internal fun resetManualNextAnchor() {
+        manualNextAnchor = -1
+        manualNextAnchorKey = null
+    }
+
+    /** 追加到队尾前清除“插到上一首之后”的提示，避免随机顺序把追加项当成下一首。 */
+    internal fun prepareAppend() {
+        (playerInstance?.shuffleOrder as? InsertableShuffleOrder)?.insertAfter = -1
+    }
+
+    /** 把一组媒体插入到当前歌曲（或上一批“下一首播放”歌曲）之后，不重建随机顺序。 */
+    internal fun addNext(items: List<MediaItem>): Boolean {
+        val player = playerInstance ?: return false
+        val count = player.mediaItemCount
+        if (count <= 0 || items.isEmpty()) return false
+        val current = player.currentMediaItemIndex
+        if (current !in 0 until count) return false
+        val anchorValid = manualNextAnchor in 0 until count && manualNextAnchorKey != null &&
+            player.getMediaItemAt(manualNextAnchor).mediaId == manualNextAnchorKey
+        val anchor = if (anchorValid) manualNextAnchor else current
+        val insertAt = anchor + 1
+        if (player.shuffleModeEnabled) {
+            if (player.shuffleOrder !is InsertableShuffleOrder) adoptInsertableShuffleOrder(player)
+            val order = player.shuffleOrder as? InsertableShuffleOrder ?: return false
+            order.insertAfter = anchor
+        }
+        player.addMediaItems(insertAt, items)
+        manualNextAnchor = insertAt + items.size - 1
+        manualNextAnchorKey = items.last().mediaId
+        return true
+    }
+
+    /** 在随机播放顺序中移动一项（from/to 都是界面上的随机顺序位置）。 */
+    internal fun moveShuffleItem(from: Int, to: Int): Boolean {
+        val player = playerInstance ?: return false
+        if (!player.shuffleModeEnabled) return false
+        val order = shuffleOrderIndices() ?: return false
+        if (from !in order.indices || to !in order.indices || from == to) return false
+        val desired = order.toMutableList()
+        val moved = desired.removeAt(from)
+        desired.add(to, moved)
+        player.setShuffleOrder(InsertableShuffleOrder(desired.toIntArray()))
+        resetManualNextAnchor()
+        return true
+    }
+
+    /**
+     * 随机顺序的可增量插入版本。cloneAndInsert 默认把新项放在插入位置原有项之前，
+     * 以保持 replace/一般插入的顺序；addNext 会先把 insertAfter 指到上一批末尾。
+     */
+    private class InsertableShuffleOrder(
+        private val order: IntArray,
+        var insertAfter: Int = -1,
+    ) : ShuffleOrder {
+        override fun getLength(): Int = order.size
+        override fun getFirstIndex(): Int = order.firstOrNull() ?: C.INDEX_UNSET
+        override fun getLastIndex(): Int = order.lastOrNull() ?: C.INDEX_UNSET
+        override fun getNextIndex(index: Int): Int {
+            val position = order.indexOf(index)
+            return if (position >= 0 && position + 1 < order.size) order[position + 1] else C.INDEX_UNSET
+        }
+        override fun getPreviousIndex(index: Int): Int {
+            val position = order.indexOf(index)
+            return if (position > 0) order[position - 1] else C.INDEX_UNSET
+        }
+        override fun cloneAndInsert(insertIndex: Int, count: Int): ShuffleOrder {
+            if (count <= 0) return this
+            val shifted = IntArray(order.size) { i ->
+                val value = order[i]
+                if (value >= insertIndex) value + count else value
+            }
+            val added = IntArray(count) { insertIndex + it }
+            val result = ArrayList<Int>(order.size + count)
+            if (insertAfter >= 0) {
+                val mapped = if (insertAfter >= insertIndex) insertAfter + count else insertAfter
+                var inserted = false
+                for (value in shifted) {
+                    result += value
+                    if (!inserted && value == mapped) {
+                        for (index in added) result += index
+                        inserted = true
+                    }
+                }
+                if (!inserted) for (index in added) result += index
+            } else if (insertIndex in order.indices) {
+                val anchor = insertIndex + count
+                var inserted = false
+                for (value in shifted) {
+                    if (!inserted && value == anchor) {
+                        for (index in added) result += index
+                        inserted = true
+                    }
+                    result += value
+                }
+                if (!inserted) for (index in added) result += index
+            } else {
+                for (value in shifted) result += value
+                for (index in added) result += index
+            }
+            return InsertableShuffleOrder(result.toIntArray())
+        }
+        override fun cloneAndRemove(indexFrom: Int, indexToExclusive: Int): ShuffleOrder {
+            val removed = indexToExclusive - indexFrom
+            if (removed <= 0) return this
+            val result = ArrayList<Int>(order.size - removed)
+            for (value in order) {
+                if (value < indexFrom || value >= indexToExclusive) {
+                    result += if (value >= indexToExclusive) value - removed else value
+                }
+            }
+            return InsertableShuffleOrder(result.toIntArray())
+        }
+        override fun cloneAndClear(): ShuffleOrder = InsertableShuffleOrder(IntArray(0))
+    }
+
     private var auraMix: AuraMixManager? = null
     private var neteaseScrobble: NeteaseScrobbleTracker? = null
     private var listeningProfile: ListeningProfileTracker? = null
@@ -242,6 +438,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onEvents(player: androidx.media3.common.Player, events: androidx.media3.common.Player.Events) {
                 if (events.contains(androidx.media3.common.Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    resetManualNextAnchor()
                     app.effects.notifyTrackChanged(trackKey(player.currentMediaItem))
                     notifyAuraSingTrack(app, player)
                     scrobbleTracker.onMediaItemTransition(player)
@@ -279,6 +476,7 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val transport = btm.m.auraplayer.audio.FadingPlayer(player, app.effects, serviceScope)
         playerInstance = player
+        adoptInsertableShuffleOrder(player)
         transportInstance = transport
         val bitmapLoader = CacheBitmapLoader(AuraMediaBitmapLoader(this, DataSourceBitmapLoader(this)))
         val initialLyricsActive = app.floatingLyricsController.isEffectivelyActive()
@@ -572,14 +770,14 @@ class PlaybackService : MediaSessionService() {
                     player.prepare()
                 }
                 transport.seekToNextMediaItem()
-                if (forcePlayOnColdStart) transport.play()
+                transport.play()
             }
             WidgetActionReceiver.ACTION_PREV -> {
                 if (player.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                     player.prepare()
                 }
                 transport.seekToPrevious()
-                if (forcePlayOnColdStart) transport.play()
+                transport.play()
             }
             WidgetActionReceiver.ACTION_PLAY_QUEUE_INDEX -> {
                 val index = intent.getIntExtra(WidgetActionReceiver.EXTRA_QUEUE_INDEX, -1)
@@ -611,6 +809,7 @@ class PlaybackService : MediaSessionService() {
                         player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
                     }
                 }
+                if (player.shuffleModeEnabled) rebuildShuffleOrder()
                 saveState(player)
             }
         }

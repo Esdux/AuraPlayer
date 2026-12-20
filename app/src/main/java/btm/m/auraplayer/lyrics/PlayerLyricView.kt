@@ -427,7 +427,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     ): Boolean {
         val rowLeft = horizontalInsetDp * d
         for ((index, row) in rows.withIndex()) {
-            val rowY = height * .15f + singing.position(index, base) - scroll[index] + manual
+            val rowY = height * anchorFraction + singing.position(index, base) - scroll[index] + manual
             val layouts = listOfNotNull(
                 row.main to 0f,
                 row.bg?.let { it to (row.main.height + 3f * d) },
@@ -571,7 +571,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             anchor + singing.position(it, base) - scroll[it] + manual + heights[it] / 2
         }
         else if (browseAlpha < .005f) { browseAlpha = 0f; browseSelected = -1 }
-        transition.update(singing, base, -1, .6f, 1f, dt, primeAppearance)
+        val motionTau = .05f * LyricTransition.motionWeight(singing.count, singing.height(base, heights), height.toFloat())
+        transition.update(singing, base, -1, .6f, 1f, dt, primeAppearance, motionTau)
         var moving = abs(manual) > .2f || abs(browseAlpha - browseTarget) > .005f
         val c = sqrt(springK) * LyricMotion.DAMPING_MULT
         // Browsing follows the row at the viewing anchor rather than the playback clock.
@@ -974,7 +975,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         return image
     }
     private fun rowAt(yPos: Float): Int = rows.indices.firstOrNull { i ->
-        val y = height * .15f + singing.position(i, base) - (scroll.getOrNull(i) ?: 0f) + manual
+        val y = height * anchorFraction + singing.position(i, base) - (scroll.getOrNull(i) ?: 0f) + manual
         yPos in (y - 6f * d)..(y + rows[i].height + 6f * d)
     } ?: -1
 
@@ -982,7 +983,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val row = rows.getOrNull(index) ?: return null
         val loc = IntArray(2)
         getLocationInWindow(loc)
-        val top = loc[1] + height * .15f + singing.position(index, base) - (scroll.getOrNull(index) ?: 0f) + manual
+        val top = loc[1] + height * anchorFraction + singing.position(index, base) - (scroll.getOrNull(index) ?: 0f) + manual
         val pvWeight = if (lyricTheme != LyricTheme.BLUR) (1f - browseAlpha).coerceIn(0f, 1f) else 0f
         val staggerX = if (pvWeight > 0f) {
             computePvRowShiftX(row.main.width.toFloat(), row.contentWidth, pvStaggerRatioFor(index), row.line.opposite) * pvWeight

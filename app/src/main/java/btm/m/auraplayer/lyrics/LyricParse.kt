@@ -408,7 +408,7 @@ object LyricParse {
         // 识别不出来再回落到原来的 LRC 兼容链路
         LyricFormats.parseAuto(body)?.let { doc ->
             val lines = stripCredits(doc.toLyricLines(0))
-            if (lines.isNotEmpty()) return lines
+            if (lines.isNotEmpty()) return mergeInlineRoma(lines)
         }
         // lyrics-core throws on lyrics it cannot make sense of - EnhancedLrcParser's
         // rearrangeUncheckedLineTime trips SyncedLine's require() on NetEase 2057709543 (邓紫棋
@@ -482,7 +482,45 @@ object LyricParse {
             }
         }
         out.sortBy { it.start }
-        return speakers(withLanes(out, prepared.lanes))
+        return mergeInlineRoma(speakers(withLanes(out, prepared.lanes)))
+    }
+
+    /**
+     * 有些标签编辑器把罗马音写成与正文同时间戳的普通行：MP3 内嵌增强型 LRC 常见三行一组，
+     * 逐字正文、中文翻译、罗马音。lyrics-core 会把第三行当成独立正文。这里把同起点、
+     * 拉丁字母、正文已有译文的这种行挂回正文的 roma 字段，让它只在音译模式下显示。
+     */
+    private fun mergeInlineRoma(lines: List<LyricLine>): List<LyricLine> {
+        if (lines.size < 2) return lines
+        val out = ArrayList<LyricLine>(lines.size)
+        for (line in lines) {
+            val owner = out.lastOrNull()
+            if (owner != null &&
+                owner.start == line.start &&
+                owner.roma == null &&
+                owner.translation != null &&
+                line.translation == null &&
+                line.roma == null &&
+                romanisableLine(owner) &&
+                looksLikeRoma(line.text)
+            ) {
+                val r = romaOf(line.text, owner.text)
+                if (r != null) {
+                    out[out.size - 1] = withRoma(owner, r)
+                    continue
+                }
+            }
+            out.add(line)
+        }
+        return out
+    }
+
+    /** 全是拉丁字母、没有句子标点的行才当作罗马音；英文译文通常带大写或标点。 */
+    private fun looksLikeRoma(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty() || nonLatin(t) || t.none { it.isLetter() }) return false
+        if (t.any { it.isUpperCase() }) return false
+        return true
     }
 
     /**
@@ -954,28 +992,41 @@ object LyricParse {
         val syl = line.syllables
         if (syl.isEmpty()) return null
         val text = StringBuilder()
-        val starts = IntArray(syl.size)
-        val ends = IntArray(syl.size)
-        val chars = IntArray(syl.size)
-        for ((k, s) in syl.withIndex()) {
+        val starts = ArrayList<Int>(syl.size)
+        val ends = ArrayList<Int>(syl.size)
+        val chars = ArrayList<Int>(syl.size)
+        for (s in syl) {
+            // 标签转换器（如把 QRC 写成增强型 LRC 的编辑器）会把词间空格写成独立“音节”，
+            // 常见形态是 "<t> <t>"：时间为零或与相邻词共享起止。若按普通音节保留，
+            // closeUntimedTail 会把它撑满一整个词的时长，sungChars 就会在空白上耗掉这段时间，
+            // 下一个词迟迟不填充、到下一词开始时才跳过去。空白并入前一个词，不单独计时；
+            // 行首空白直接丢掉。
+            if (s.content.isBlank()) {
+                if (chars.isNotEmpty()) {
+                    text.append(s.content)
+                    chars[chars.size - 1] = text.length
+                }
+                continue
+            }
             text.append(s.content)
-            starts[k] = s.start
-            ends[k] = s.end
-            chars[k] = text.length
+            starts.add(s.start)
+            ends.add(s.end)
+            chars.add(text.length)
         }
         // Trailing spaces belong to the last word in English files and would push a wrapped
-        // line's measured width past its ink. Leading ones cannot be trimmed without shifting
-        // every syllable's character range, and the files do not have them.
+        // line's measured width past its ink.
         var n = text.length
         while (n > 0 && text[n - 1].isWhitespace()) n--
-        if (n == 0) return null
-        for (k in chars.indices) if (chars[k] > n) chars[k] = n
-        closeUntimedTail(starts, ends, line.end, nextStart)
+        if (n == 0 || starts.isEmpty()) return null
+        val startArr = starts.toIntArray()
+        val endArr = ends.toIntArray()
+        val charArr = IntArray(chars.size) { k -> chars[k].coerceAtMost(n) }
+        closeUntimedTail(startArr, endArr, line.end, nextStart)
         // The file's own romanisation - TTML's x-roman, a KRC's language block - kept the same
         // way a separately shipped one is.
         val shown = text.substring(0, n)
         return LyricLine(shown, line.translation, romaOf(line.phonetic, shown), line.start,
-            line.end, line.alignment == KaraokeAlignment.End, starts, ends, chars)
+            line.end, line.alignment == KaraokeAlignment.End, startArr, endArr, charArr)
     }
 
     /**

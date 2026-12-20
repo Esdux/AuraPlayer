@@ -28,8 +28,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import btm.m.auraplayer.R
 import btm.m.auraplayer.data.HdrCoverLabel
 import btm.m.auraplayer.playback.*
 import coil3.compose.AsyncImage
@@ -372,7 +375,7 @@ internal fun PlayerThemeBackground(
             // 自绘 View + Choreographer：按钮点按引起的整页重组不会推迟它的绘制。
             AndroidView(
                 factory = { ctx -> WeatherView(ctx) },
-                update = { view -> view.bind(config.weather == PlayerWeather.RAIN, isDark) },
+                update = { view -> view.bind(config.weather == PlayerWeather.RAIN, isDark, config.weather == PlayerWeather.SNOW_REAL) },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -512,13 +515,41 @@ private fun PlayerWeatherOverlay(
 ) {
     val particles = remember { Random(317).let { r -> List(64) { WeatherParticle(r.nextFloat(), r.nextFloat(), .08f + r.nextFloat() * .14f, .5f + r.nextFloat()) } } }
     val particleTint = if (isDark) Color.White else Color(0xFF3E4A5C)
+    val context = LocalContext.current
+    val snowflake = remember(context) {
+        runCatching {
+            val drawable = context.getDrawable(R.drawable.ic_snowflake) ?: return@runCatching null
+            val w = 96
+            val h = (w * 512f / 448f).roundToInt()
+            val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            drawable.setBounds(0, 0, w, h)
+            drawable.draw(android.graphics.Canvas(bitmap))
+            bitmap.asImageBitmap()
+        }.getOrNull()
+    }
     Canvas(modifier.fillMaxSize()) {
         val time = time()
         val rain = weather == PlayerWeather.RAIN
+        val flake = snowflake
         for ((index, p) in particles.withIndex()) {
-            val y = ((p.y + time * p.speed * if (rain) 3f else 1f) % 1f) * size.height
             val x = ((p.x + if (rain) -.04f * time else .035f * sin(time * .55f + index)) % 1f + 1f) % 1f * size.width
-            if (rain) drawLine(particleTint.copy(alpha = if (isDark) .22f else .24f), Offset(x, y), Offset(x - 4.dp.toPx(), y + (10f + p.size * 8f).dp.toPx()), .8.dp.toPx())
+            if (!rain && weather == PlayerWeather.SNOW_REAL && flake != null && index % 21 == 0 && index != 63) {
+                val sw = (6f + 5f * p.size).dp.toPx()
+                val sh = sw * (512f / 448f)
+                // 回卷范围按贴图高度扩展，让整张雪花划出底边后才从顶部重新进入。
+                val y = ((p.y + time * p.speed) % 1f) * (size.height + sh) - sh / 2f
+                drawImage(
+                    image = flake,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(flake.width, flake.height),
+                    dstOffset = IntOffset((x - sw / 2f).roundToInt(), (y - sh / 2f).roundToInt()),
+                    dstSize = IntSize(sw.roundToInt(), sh.roundToInt()),
+                    alpha = if (isDark) .40f else .34f,
+                )
+                continue
+            }
+            val y = ((p.y + time * p.speed * if (rain) 3f else 1f) % 1f) * size.height
+            if (rain) drawLine(particleTint.copy(alpha = if (isDark) .22f else .24f), Offset(x, y), Offset(x - 4.dp.toPx(), y + (10f + 8f * p.size).dp.toPx()), .8.dp.toPx())
             else drawCircle(particleTint.copy(alpha = if (isDark) .40f else .34f), (p.size * 1.5f).dp.toPx(), Offset(x, y))
         }
     }

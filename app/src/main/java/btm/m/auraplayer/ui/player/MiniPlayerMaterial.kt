@@ -31,8 +31,13 @@ import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -95,6 +100,40 @@ internal fun Modifier.miniPlayerMaterial(
             alpha = 1f - backingAlpha,
             navigationMaterial = material,
         ).then(backing)
+    }
+    if (navigation == NavigationStyle.MIUIX || navigation == NavigationStyle.MIUIX_FLOAT) {
+        val container = MiuixTheme.colorScheme.surfaceContainer
+        val base = morphColor(container)
+        if (!LocalAdvancedMaterialEnabled.current || navigationBackdrop == null || !isRuntimeShaderSupported() ||
+            (progress >= .24f && settledBaseColor != null)
+        ) {
+            return background(base, shape)
+        }
+        val glassAlpha = (1f - progress / .24f).coerceIn(0f, 1f)
+        if (glassAlpha <= .001f) return background(base, shape)
+        val stroke = if (dark) GlassEdgeStrokes.MiddleDark else GlassEdgeStrokes.MiddleLight
+        val backing = if (settledBaseColor != null) {
+            Modifier.background(base.copy(alpha = 1f - glassAlpha), shape)
+        } else Modifier
+        return this
+            .shadow(
+                elevation = (6 * glassAlpha).dp,
+                shape = shape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = (if (dark) .35f else .18f) * glassAlpha),
+                spotColor = Color.Black.copy(alpha = (if (dark) .35f else .18f) * glassAlpha),
+            )
+            .then(
+                Modifier.textureBlur(
+                    backdrop = navigationBackdrop,
+                    shape = shape,
+                    blurRadius = 25f,
+                    noiseCoefficient = 0f,
+                    colors = BlurDefaults.blurColors(listOf(BlendColorEntry(container.copy(alpha = .4f * glassAlpha)))),
+                )
+            )
+            .edgeStroke(shape = shape, stroke = stroke)
+            .then(backing)
     }
     val chromeStyle = btm.m.auraplayer.ui.resolveBottomBarChromeUiStyle(style)
     if (chromeStyle == btm.m.auraplayer.ui.AppUiStyle.MATERIAL) {

@@ -17,9 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
@@ -77,6 +74,7 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.*
 import btm.m.auraplayer.ui.drawAppGlassBackdrop
 import btm.m.auraplayer.ui.drawAppGlassPlainBackdrop
+import btm.m.auraplayer.ui.globalMaterialParameters
 import btm.m.auraplayer.ui.materialBlur
 import btm.m.auraplayer.ui.materialLens
 import btm.m.auraplayer.ui.withMaterialOpacity
@@ -129,10 +127,10 @@ private fun GraphicsLayerScope.setPlayerLayerBlur(radius: Dp) {
 /** Shared geometry for the floating navigation + search envelope and its mini player. */
 internal object PlayerNavigationGeometry {
     val outerInset = 14.dp
-    val barHeight = (72f * .82f * .95f).dp
+    val barHeight = 48.dp
     val bottomSpacing = (8f * .82f).dp
     val miniGap = 12.dp
-    val miniHeight = 60.dp
+    val miniHeight = 52.dp
     val searchGap = 8.dp
     fun fullWidth(width: Dp) = width - outerInset * 2
     fun bodyWidth(width: Dp) = fullWidth(width) - barHeight - searchGap
@@ -143,6 +141,8 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
                         navigationBackdrop: MiuixBackdrop?,
                         secondaryProgress: Float = 0f,
                         fullWidthDock: Boolean = false,
+                        miniAtBottom: Boolean = false,
+                        miniLeadingInset: Dp = 0.dp,
                         chromeExitProgress: Float = 0f,
                         searchChromeVisibility: (() -> Float)? = null,
                         prepareMiniBackground: Boolean = true,
@@ -176,11 +176,14 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
     var seekTopDp by remember { mutableStateOf(0.dp) }
     val compactOpen = lyricsOpen || queueOpen
     val lyricProgress = remember { Animatable(if (compactOpen) 1f else 0f) }
-    // Pager 滑动进度跟手写进 lyricProgress（封面/背景随之插值）。
-    // 横屏不挂 Pager、pagerProgress 恒为残留值，必须跳过，否则 lyricProgress 被钉死 0，
+    // 切换进度写进 lyricProgress（封面/背景随之插值）。
+    // 横屏不挂切换层、pagerProgress 恒为残留值，必须跳过，否则 lyricProgress 被钉死 0，
     // 歌词层 alpha 与封面位移永远不启动。
-    LaunchedEffect(pagerProgress, hostLandscape) {
-        if (!hostLandscape) lyricProgress.snapTo(pagerProgress.coerceIn(0f, 1f))
+    // 用单协程收集而不是 LaunchedEffect(pagerProgress)：后者每帧重启协程（取消+重建+抢互斥锁），
+    // 正是封面/歌名移动动画中段那一下顿挫的来源。
+    LaunchedEffect(hostLandscape) {
+        if (hostLandscape) return@LaunchedEffect
+        snapshotFlow { pagerProgress }.collect { lyricProgress.snapTo(it.coerceIn(0f, 1f)) }
     }
     val queueBlend = remember { Animatable(if (queueOpen) 1f else 0f) }
     var gesturing by remember { mutableStateOf(false) }
@@ -429,9 +432,15 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
         val miniThresholdPx = with(density) { 42.dp.toPx() }
         val dock = secondaryProgress.coerceIn(0f, 1f)
         val miniHeight = lerp(metrics.miniHeight, metrics.barHeight, dock)
-        val fullMiniWidth = metrics.fullWidth(screenWidth)
-        val miniWidth = if (fullWidthDock) fullMiniWidth else lerp(fullMiniWidth, metrics.bodyWidth(screenWidth), dock)
-        val rootMiniY = screenHeight - nav - metrics.bottomSpacing - metrics.barHeight - metrics.miniGap - metrics.miniHeight
+        val miniLeft = maxOf(metrics.outerInset, miniLeadingInset)
+        val fullMiniWidth = (screenWidth - miniLeft - metrics.outerInset).coerceAtLeast(0.dp)
+        val bodyMiniWidth = (fullMiniWidth - metrics.barHeight - metrics.searchGap).coerceAtLeast(0.dp)
+        val miniWidth = if (fullWidthDock) fullMiniWidth else lerp(fullMiniWidth, bodyMiniWidth, dock)
+        val rootMiniY = if (miniAtBottom) {
+            screenHeight - nav - metrics.bottomSpacing - metrics.miniHeight
+        } else {
+            screenHeight - nav - metrics.bottomSpacing - metrics.barHeight - metrics.miniGap - metrics.miniHeight
+        }
         val dockMiniY = screenHeight - nav - metrics.bottomSpacing - metrics.barHeight
         val miniY = lerp(rootMiniY, dockMiniY, dock) - model.settings.value.navigationOffsetDp.dp
         val swipeRange = with(LocalDensity.current) { miniY.toPx().coerceAtLeast(1f) }
@@ -475,7 +484,7 @@ internal fun PlayerHost(model: AuraViewModel, backdrop: Backdrop, miniVisible: B
             label = "playerRestingCorner")
         val radius = if (settledFullScreen) restingCorner else playerMorphCornerRadius(e, miniHeight / 2, screenCorner)
         val shape = if (radius <= 0.dp) RectangleShape else RoundedCornerShape(radius)
-        val surfacePosition = Modifier.offset(metrics.outerInset * (1f - e), miniY * (1f - e))
+        val surfacePosition = Modifier.offset(miniLeft * (1f - e), miniY * (1f - e))
         val surfaceWidth = lerp(miniWidth, screenWidth, e)
         val surfaceHeight = lerp(miniHeight, screenHeight, e)
         val glassBackdrop = if (e < .24f && style == NavigationStyle.LIQUID_GLASS.preferenceValue &&
@@ -800,6 +809,7 @@ private fun FullPlayer(model: AuraViewModel, progress: Float, expansion: State<F
             effectiveStatus = effectiveStatus,
             effectiveRightInset = effectiveRightInset,
             effectiveBottomInset = effectiveBottomInset,
+            seekTopDp = seekTopDp,
             miniWidth = miniWidth,
             miniHeight = miniHeight,
             miniSwipe = miniSwipe,
@@ -1088,6 +1098,7 @@ private fun rememberFullPlayerMetrics(
     effectiveStatus: Dp,
     effectiveRightInset: Dp,
     effectiveBottomInset: Dp,
+    seekTopDp: Dp,
     miniWidth: Dp,
     miniHeight: Dp,
     miniSwipe: Float,
@@ -1114,7 +1125,9 @@ private fun rememberFullPlayerMetrics(
     val squareCardFullscreen = fullscreen && !coverflowActive
     val usesStageDock = coverflowActive && landscape
     val compactWindow = isCompactPlayerWindow(w, h, isMultiWindow)
-    val compactScale = if (compactWindow) (h.value / 640f).coerceIn(0.78f, 1.0f) else 1f
+    val compactScale = if (compactWindow) {
+        minOf(w.value / 400f, h.value / 620f).coerceIn(0.68f, 1f)
+    } else 1f
     val (portraitColX, portraitColW) = portraitControlColumnRange(w, w * (if (compactWindow) .055f else .058f * PlayerPaddingScale))
     val tablet = LocalAuraLayout.current.tablet
     val tabletMetadataHeight = with(density) { maxOf(48.dp, 56.sp.toDp() * .86f) }
@@ -1144,28 +1157,46 @@ private fun rememberFullPlayerMetrics(
     fun controlSize(cardSize: Dp, normalSize: Dp): Dp = if (squareCardFullscreen) cardSize + (normalSize - cardSize) * p else normalSize
     val margin = controlSize(fullCard.left + 16.dp, normalMargin)
     val coverY = if (compactWindow) {
-        effectiveStatus + 34.dp
+        // 与全屏一致：状态栏/窗口顶边距 + 歌单名 + 收起横条
+        effectiveStatus + 54.dp
     } else {
         maxOf(h * .142f, effectiveStatus + 44.dp * PlayerPaddingScale)
     }
-    val baseControlsHeight = (if (appearance.showVolume) 244.dp else 200.dp) * compactScale
+    // 小窗：从窗口底部反推进度条布局位置（进度 50 + 控制行 78s + 工具条 56 + 底距），
+    // 不读实测 seekTopDp（溢出布局会把实测值带偏，反过来把封面撑大形成溢出循环）。
+    val compactSeekTop = if (compactWindow) {
+        h - 50.dp - 78.dp * compactScale - 56.dp - effectiveBottomInset * 0.25f
+    } else 0.dp
+    val compactSeekVisual = compactSeekTop + 7.3.dp
+    // 小窗保留底部工具条，控制区预算 = 进度条 + 播放控制 + 工具条；标题块固定 62dp（与标题层 -62dp 对齐）
+    val baseControlsHeight = if (compactWindow) {
+        46.dp + (72.dp + 6.dp + 7.3.dp) * compactScale + 54.dp
+    } else {
+        if (appearance.showVolume) 244.dp else 200.dp
+    }
     val seekCeiling = h - portraitNav - baseControlsHeight - 10.dp
-    val baseTitleGap = if (compactWindow) 12.dp else 20.dp * PlayerPaddingScale
-    val baseTitleToSeek = if (compactWindow) 48.dp else 63.dp * PlayerPaddingScale
+    val baseTitleGap = if (compactWindow) 8.dp else 20.dp * PlayerPaddingScale
+    val baseTitleToSeek = if (compactWindow) 62.dp else 63.dp * PlayerPaddingScale
     val titleGap = baseTitleGap * 0.92f
     val titleToSeek = baseTitleToSeek * 0.92f
     val coverSize = if (landscapeGeom != null) {
         landscapeGeom.heroCoverSize
     } else {
-        minOf(
-            w - normalMargin * 2,
-            (h - effectiveStatus - portraitNav) * (if (compactWindow) .40f else .46f),
-            (seekCeiling - coverY - titleGap - titleToSeek).coerceAtLeast(1.dp),
-        ).coerceAtLeast(1.dp)
+        // 小窗：标题文字顶 = 进度条顶 - 62dp；标题占位 62dp 内文字居中（上下各 3.5dp），
+        // 占位与封面之间再留 8dp。封面底部就贴在这个位置，不再留下标题与进度条之间的大空白。
+        val coverLimit = if (compactWindow) {
+            (compactSeekTop - 70.dp - coverY).coerceAtLeast(1.dp)
+        } else {
+            minOf(
+                (h - effectiveStatus - portraitNav) * .46f,
+                (seekCeiling - coverY - titleGap - titleToSeek).coerceAtLeast(1.dp),
+            )
+        }
+        minOf(w - normalMargin * 2, coverLimit).coerceAtLeast(1.dp)
     }
     val coverInset = playerCoverInset(w, coverSize, normalMargin)
     val coverX = normalMargin + coverInset
-    val immersiveCover = shouldUseImmersiveCover(
+    val immersiveCover = !compactWindow && shouldUseImmersiveCover(
         immersiveCoverSetting = appearance.immersiveCover,
         appleMusicAnimatedCoverEnabled = appearance.appleMusicAnimatedCover,
         appleMusicAnimatedCoverAvailable = !motionVideoPath.isNullOrBlank(),
@@ -1195,7 +1226,7 @@ private fun rememberFullPlayerMetrics(
     }
     val baseTitleY = coverY + coverSize + baseTitleGap
     val baseSeekY = maxOf(baseTitleY + baseTitleToSeek, h * .637f).coerceAtMost(seekCeiling)
-    val normalTitleY = immGeom?.titleY ?: (coverY + coverSize + titleGap)
+    val normalTitleY = if (compactWindow) compactSeekVisual - 62.dp else immGeom?.titleY ?: (coverY + coverSize + titleGap)
     // 歌词页小封面：与新两页 UI 顶栏位置/尺寸一致（x=12dp、横条下方、44dp）
     val small = if (landscapeGeom != null) {
         landscapeGeom.lyricsCompactCoverSize
@@ -1207,9 +1238,9 @@ private fun rememberFullPlayerMetrics(
     val smallX = 12.dp + 16.dp
     // 进度条与控制行整块下移 21px（约 7.3dp）；偏移放在外层，
     // 两条路径（immGeom 与非 immGeom）都要生效，否则沉浸态下看起来没动
-    val normalSeekY = (immGeom?.seekY
+    val normalSeekY = if (compactWindow) compactSeekVisual else (immGeom?.seekY
         ?: (normalTitleY + (baseSeekY - baseTitleY) * 0.92f).coerceAtMost(seekCeiling)) + 7.3.dp
-    val seekY = controlSize(fullCard.top + 64.dp, normalSeekY)
+    val seekY = if (compactWindow) compactSeekVisual else controlSize(fullCard.top + 64.dp, normalSeekY)
     val titleY = if (squareCardFullscreen && !landscape) fullCard.top + 14.dp else normalTitleY
     val portraitControlsScale = if (squareCardFullscreen) {
         ((fullCard.height - 76.dp) / 180.dp).coerceIn(.5f, 1.12f)
@@ -2342,6 +2373,8 @@ private fun FullPlayerMetadataAndActionsLayer(
             // 不能直接拿 seekY 当锚点；按实测比例落到进度条上方 20px（0.717 × 屏高）
             // 优先用 CoverScreen 实测的进度条位置（跨分辨率正确）：
             // 文字块 55dp + 留白 20px(≈7dp)；测不到才退回屏高比例
+            // 小窗：与全屏一致，标题位于进度条上方（文字顶 = 进度条顶 - 62dp）
+            m.compactWindow -> m.seekY - 62.dp
             else -> if (seekTopDp > 0.dp) seekTopDp - 55.dp - 7.dp else m.h * 0.709f
         }
         expandedTextY + (compactTextY - expandedTextY) * m.p
@@ -3537,6 +3570,7 @@ private fun QueueSwipeRow(
     val surfaceStyle = LocalPlayerSurfaceStyle.current
     val ink = expressive?.activeInk ?: oneUi?.text ?: surfaceStyle.activeInk
     val advancedMaterial = LocalAdvancedMaterialEnabled.current
+    val material = globalMaterialParameters()
     val rowShape = RoundedCornerShape(14.dp)
     val rowHighlight = when {
         expressive != null && dragging -> expressive.surfaceContainerHighest.copy(alpha = if (backdrop != null && advancedMaterial) .48f else .85f)
@@ -3562,8 +3596,8 @@ private fun QueueSwipeRow(
                 vibrancy()
                 materialBlur(22.dp.toPx(), it)
             },
-            onDrawSurface = { drawRect(rowHighlight.withMaterialOpacity(it)) },
-        )
+            onDrawSurface = {},
+        ).background(rowHighlight.withMaterialOpacity(material), rowShape)
     } else {
         Modifier.background(rowHighlight, rowShape)
     }
@@ -3668,6 +3702,7 @@ private fun PlayerQueue(
     }
 
     val currentItems by rememberUpdatedState(displayItems)
+    val currentQueueIndex = model.queueIndex
 
     fun startDrag(id: String) {
         val startIdx = currentItems.indexOfFirst { it.id == id }
@@ -3789,9 +3824,9 @@ private fun PlayerQueue(
                 )
             }
             val current = if (draggingId != null || pendingExpectedKeys != null) {
-                item.originalIndex == model.queueIndex
+                item.originalIndex == currentQueueIndex
             } else {
-                index == model.queueIndex
+                index == currentQueueIndex
             }
             val activeIndex = if (draggingId != null || pendingExpectedKeys != null) {
                 item.originalIndex
@@ -4117,43 +4152,78 @@ private fun PlayerPagerUi(
     onPagerProgress: (Float) -> Unit = {},
     onSeekTop: (Dp) -> Unit = {},
 ) {
-    // 始终从封面页进入；之前按 lyricsOpen 决定初始页会让播放页直接停在歌词页
-    val pager = rememberPagerState(initialPage = 0) { 2 }
     val scope = rememberCoroutineScope()
-    // 落页/吸附手感对齐上游 lyricProgress 的 spring(.86f, 280f)：
-    // 手滑松手后的吸附与按钮/点击触发的整页滚动共用同一条弹簧。
-    val pagerSnapSpec = spring<Float>(.86f, 280f, visibilityThreshold = .0005f)
-    val pagerFling = PagerDefaults.flingBehavior(state = pager, snapAnimationSpec = pagerSnapSpec)
-
-    // 单向：外部意图 → 滚动。用 settledPage 比较，避免动画过程中反复触发
-    LaunchedEffect(lyricsOpen) {
-        val target = if (lyricsOpen) 1 else 0
-        if (pager.settledPage != target) pager.animateScrollToPage(target, animationSpec = pagerSnapSpec)
+    // 单 view 切换进度：0 封面 / 1 歌词。不用 Pager 滚动驱动——它的滚动互斥锁在手指
+    // 未松开时不让 animateScrollToPage 开始，表现为「松手才切」；改用一个 Animatable：
+    // 手势识别到短距离方向即启动，动画立刻开始、不跟手。
+    val switch = remember { Animatable(0f) }
+    // 干练的切换：固定时长，不留弹簧拖尾（原 210ms 加快 1.2 倍）
+    val switchSpec = tween<Float>(175, easing = FastOutSlowInEasing)
+    fun goToPage(page: Int) {
+        val target = if (page == 1) 1f else 0f
+        if (switch.targetValue == target) return
+        scope.launch { switch.animateTo(target, animationSpec = switchSpec) }
     }
-    // 单向：手滑落页 → 回写外部意图。distinctUntilChanged 保证同一页只回写一次，
-    // 之前直接读 settledPage 会造成「回写 → 外部再驱滚动」的互相驱动，把页面锁死
-    val onLyricPage by remember { derivedStateOf { pager.currentPage == 1 } }
+
+    // 单向：外部意图 → 切换
+    LaunchedEffect(lyricsOpen) { goToPage(if (lyricsOpen) 1 else 0) }
+    // 单向：落页（动画结束）→ 回写外部意图。同一页只回写一次，避免与外部意图互相驱动；
+    // 动画中途不改外部状态，避免中点那一下重组造成掉帧。
+    val onLyricPage by remember { derivedStateOf { switch.value >= .999f } }
     LaunchedEffect(onLyricPage) {
         if (onLyricPage != lyricsOpen) onLyrics()
     }
-    // 封面显隐判据：targetPage 在拖动/滚动一开始就切到目标页，比 settledPage 更即时，
-    // 拖回封面页时封面立即恢复；离开播放页时复位，避免下次进入残留隐藏状态。
-    val pagerTargetLyric by remember { derivedStateOf { pager.targetPage == 1 } }
+    // 封面显隐判据：目标页一开始就切，比落页更即时；离开播放页时复位
+    val pagerTargetLyric by remember { derivedStateOf { switch.targetValue >= .5f } }
     LaunchedEffect(pagerTargetLyric) { onLyricPageChange(pagerTargetLyric) }
     DisposableEffect(Unit) { onDispose { onLyricPageChange(false) } }
-    // 持续跟随：松手后的吸附动画期间 offsetFraction 仍在变，必须用 snapshotFlow 而非单帧 SideEffect
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
+    // 连续进度上报：共享封面层按它位移
+    LaunchedEffect(Unit) {
+        snapshotFlow { switch.value }
             .collect { onPagerProgress(it.coerceIn(0f, 1f)) }
     }
-    // 连续进度（含拖动中的 offsetFraction）越过阈值即视为已进入歌词页方向；
-    // 用 derivedStateOf 把每帧浮点比较收敛成一次布尔翻转，避免整页每帧重组。
-    val lyricEngaged by remember { derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction > 0.02f } }
-    Box(Modifier.fillMaxSize()) {
-    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), flingBehavior = pagerFling) { page ->
-        if (page == 0) {
+    // 歌词页开始可见的进度阈值：到这才让歌词 View 接管触摸，
+    // 否则已抵消横移、仍透明的歌词层会挡住封面页按钮与下滑收起。
+    val lyricPageVisible by remember { derivedStateOf { switch.value > .35f } }
+    // 短距离滑动即触发整页切换：Pager 自身不跟手滚动（userScrollEnabled = false），
+    // 手势只负责识别方向与距离，识别到就走与按钮相同的 goToPage。
+    // 观察放在 Initial 阶段且不消费，歌词 View 的纵向滚动与封面页按钮点击都不受影响。
+    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+        val slop = viewConfiguration.touchSlop
+        val trigger = 36.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var horizontal = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) break
+                val dx = change.position.x - down.position.x
+                val dy = change.position.y - down.position.y
+                if (!horizontal) {
+                    if (abs(dx) <= slop && abs(dy) <= slop) continue
+                    // 纵向占优：放手给下滑收起播放页
+                    if (abs(dx) <= abs(dy) * 1.2f) return@awaitEachGesture
+                    horizontal = true
+                }
+                if (abs(dx) >= trigger) {
+                    goToPage(if (dx < 0f) 1 else 0)
+                    // 触发后本次手势不再处理：不再跟手
+                    return@awaitEachGesture
+                }
+            }
+        }
+    }) {
+        // 稳态只组合当前页：另一页即使 alpha=0 也仍参与命中测试（歌词页的全屏 AndroidView
+        // 会吞掉整屏触摸），所以离页即移除，避免盖住封面页的按钮。
+        if (switch.value < .999f) {
             CoverScreen(
                 onSeekTop = onSeekTop,
+                compact = m.compactWindow,
+                coverSize = m.coverSize,
+                titleGap = if (m.compactWindow) 8.dp else 72.dp,
+                topInset = m.effectiveStatus,
+                bottomInset = if (m.compactWindow) m.effectiveBottomInset * 0.25f else m.effectiveBottomInset,
                 // 无歌单名 API：退回专辑名，空则歌手名
                 playlistName = song.album.ifBlank { song.artist },
                 title = song.title,
@@ -4173,17 +4243,22 @@ private fun PlayerPagerUi(
                 onTogglePlay = { model.togglePlayback() },
                 onNext = { model.next() },
                 onOpenQueue = onQueue,
-                onOpenLyricPage = { scope.launch { pager.animateScrollToPage(1, animationSpec = pagerSnapSpec) } },
+                onOpenLyricPage = { goToPage(1) },
                 onAddToPlaylist = { /* TODO 加入歌单动作未接入 */ },
                 // 接入真实下载：走 AuraViewModel.download（内部用 DownloadManager + 后台转码打标）
                 onDownload = {
                     model.download(song, btm.m.auraplayer.playback.StreamQuality.LOSSLESS) { }
                 },
                 onMore = onMore,
-                modifier = Modifier.fillMaxSize(),
+                // 单 view 切换：不位移，只做交叉淡出（封面页控件淡出、歌词页淡入）；
+                // 封面图本身由共享层按 m.p 位移到左上角小卡
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    val progress = switch.value.coerceIn(0f, 1f)
+                    alpha = 1f - coverSmoothstep(0f, .75f, progress)
+                },
                 isQq = song.isQq,
                 playbackMode = model.playbackMode,
-                lyricsActive = pager.currentPage == 1,
+                lyricsActive = lyricPageVisible,
                 model = model,
                 song = song,
                 appearance = appearance,
@@ -4193,7 +4268,8 @@ private fun PlayerPagerUi(
                 backdrop = backdrop,
                 active = active,
             )
-        } else {
+        }
+        if (switch.value > .001f || switch.targetValue >= .5f) {
             LyricScreen(
                 title = song.title,
                 artist = song.artist,
@@ -4204,7 +4280,11 @@ private fun PlayerPagerUi(
                 isPlaying = model.playing,
                 onCollapse = onClose,
                 onToggleFullscreen = {},
-                modifier = Modifier.fillMaxSize(),
+                // 单 view 切换：不位移，歌词原地淡入，与封面页交叉淡出
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    val progress = switch.value.coerceIn(0f, 1f)
+                    alpha = coverSmoothstep(.25f, 1f, progress)
+                },
                 ink = m.lyricInk,
                 // 背景由播放器统一绘制，歌词页不再自涂底色
                 scrim = Color.Transparent,
@@ -4214,14 +4294,22 @@ private fun PlayerPagerUi(
                 lyricSmartWrap = appearance.lyricSmartWrap,
                 // 一开始朝歌词页滑动就恢复推进（不必等落页）；完全滑回封面才停，
                 // 否则"刚滑动时歌词还是冻结的、到页才动"会像卡住。
-                active = lyricEngaged,
+                active = lyricPageVisible,
 
                 onSeek = { model.seekTo(it) },
                 onTogglePlayback = { model.togglePlayback() },
-                onSwipeToCover = { scope.launch { pager.animateScrollToPage(0, animationSpec = pagerSnapSpec) } },
+                onSwipeToCover = { goToPage(0) },
+                onOpenCover = { goToPage(0) },
+                // 歌词悬浮按钮（翻译/音译、歌词大小）在双页 UI 下也必须生效
+                translation = model.showTranslation,
+                pronunciation = model.showPronunciation,
+                textScale = model.lyricSize.scale * lyricScaleMultiplier(appearance.mainLyricScalePercent) *
+                    if (!m.landscape && m.w < 330.dp) (m.w.value / 345f).coerceIn(.76f, 1f) else 1f,
+                bgTextScale = model.lyricSize.scale * lyricScaleMultiplier(appearance.bgLyricScalePercent) *
+                    if (!m.landscape && m.w < 330.dp) (m.w.value / 345f).coerceIn(.76f, 1f) else 1f,
+                horizontalPaddingDp = if (m.w < 330.dp) 14f else 26f,
             )
         }
-    }
 
     // 队列面板：固定在播放页中部（顶栏下方 → 进度条上方 - 8dp），横向两侧各留 m.margin；
     // 不覆盖进度条与底部控制条。打开队列时旧层大封面由 showCover 隐藏，只留面板。

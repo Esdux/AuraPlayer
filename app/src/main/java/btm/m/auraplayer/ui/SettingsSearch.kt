@@ -440,6 +440,8 @@ internal fun buildSettingsSearchEntries(
                     tr("nav_liquid", "液态玻璃导航栏"),
                     tr("nav_material", "Material 导航栏"),
                     tr("nav_one", "One UI 导航栏"),
+                    tr("nav_miuix", "Miuix 悬浮导航栏"),
+                    tr("nav_miuix_float", "Miuix 官方悬浮导航栏"),
                     "navigation", "navbar", "bottom bar",
                 ),
                 target = SettingsSearchTarget.Route("appearance_settings"),
@@ -782,8 +784,56 @@ internal fun buildSettingsSearchEntries(
                     floatingLyricsTitle,
                     tr("island_lyrics_title", "超级岛歌词"),
                     tr("player_lyric_copy_mode", "歌词复制方式"),
+                    tr("player_lyric_theme", "歌词主题"),
+                    tr("player_lyrics_awake", "显示歌词时屏幕常亮"),
+                    tr("player_lyrics_immersive", "歌词自动沉浸"),
+                    tr("player_lyric_smart_wrap", "歌词智能换行"),
+                    tr("player_main_lyric_scale", "主歌词缩放"),
+                    tr("player_bg_lyric_scale", "翻译与发音缩放"),
+                    tr("player_lyric_auto_upgrade", "自动升级歌词源"),
+                    tr("player_lyric_format_priority", "格式优先级（长按拖动排序）"),
                     "lyrics", "lrc", "ttml", "歌词库", "歌词",
                 ),
+                target = SettingsSearchTarget.Route("lyrics_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "player_lyric_theme",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("player_lyric_theme", "歌词主题"),
+                path = listOf(lyricsTitle),
+                keywords = listOf(playback, lyricsTitle, "theme", "歌词主题", "主题"),
+                target = SettingsSearchTarget.Route("lyrics_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "player_main_lyric_scale",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("player_main_lyric_scale", "主歌词缩放"),
+                path = listOf(lyricsTitle),
+                keywords = listOf(playback, lyricsTitle, "scale", "size", "font", "缩放", "字号", "大小", "主歌词"),
+                target = SettingsSearchTarget.Route("lyrics_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "player_bg_lyric_scale",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("player_bg_lyric_scale", "翻译与发音缩放"),
+                path = listOf(lyricsTitle),
+                keywords = listOf(playback, lyricsTitle, "translation", "pronunciation", "scale", "翻译", "发音", "音译", "缩放"),
+                target = SettingsSearchTarget.Route("lyrics_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "player_lyric_auto_upgrade",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("player_lyric_auto_upgrade", "自动升级歌词源"),
+                path = listOf(lyricsTitle),
+                keywords = listOf(playback, lyricsTitle, "upgrade", "auto", "自动升级", "歌词源", "格式", "优先级", "源"),
                 target = SettingsSearchTarget.Route("lyrics_settings"),
             ),
         )
@@ -939,10 +989,8 @@ internal fun buildSettingsSearchEntries(
                     tr("player_glass_effect", "玻璃效果"),
                     tr("player_blur_amount", "模糊程度"),
                     tr("player_special_effect", "特殊效果"),
-                    tr("player_lyrics_awake", "显示歌词时屏幕常亮"),
-                    tr("player_lyrics_immersive", "歌词自动沉浸"),
                     tr("experimental_features", "实验性功能"),
-                    "player", "lyrics", "cover", "封面", "歌词", "背景", "动效", "沉浸",
+                    "player", "cover", "封面", "背景", "动效",
                 ),
                 target = SettingsSearchTarget.Route("now_playing_settings"),
             ),

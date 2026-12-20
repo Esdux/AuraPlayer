@@ -563,7 +563,7 @@ private fun TrailingActionButton(
         } else {
             Color(0xFFFAFAFA).copy(alpha = 0.4f)
         }
-        NavigationStyle.HYPER_OS_FLOATING, NavigationStyle.SOFT_GLASS -> if (isDarkTheme) {
+        NavigationStyle.HYPER_OS_FLOATING, NavigationStyle.SOFT_GLASS, NavigationStyle.MIUIX, NavigationStyle.MIUIX_FLOAT -> if (isDarkTheme) {
             Color.Black.copy(alpha = 0.30f)
         } else {
             Color(0xFFF5F5F5).copy(alpha = 0.42f)

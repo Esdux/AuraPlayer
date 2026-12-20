@@ -88,6 +88,8 @@ fun LyricScreen(
     onTogglePlayback: () -> Unit = {},
     /** 在歌词区向左滑时切回封面页（歌词 View 会吃掉水平拖动，这里主动触发） */
     onSwipeToCover: () -> Unit = {},
+    /** 点击顶栏左侧小封面时切回封面页（与点歌名一致） */
+    onOpenCover: () -> Unit = {},
     /** 本页是否处于激活（可见）状态：为 false 时停止推进歌词，省 CPU */
     active: Boolean = true,
     /** 底部让位：歌词止于进度条上方（0 表示铺到屏幕底） */
@@ -98,6 +100,8 @@ fun LyricScreen(
     translation: Boolean = true,
     pronunciation: Boolean = false,
     textScale: Float = 1f,
+    /** 翻译/发音行字号倍率（与主歌词独立） */
+    bgTextScale: Float = textScale,
     horizontalPaddingDp: Float = 26f,
     emptyHint: String = "暂无歌词",
     /** 当前行在歌词区域中的垂直位置（0 顶部 / 1 底部） */
@@ -147,6 +151,7 @@ fun LyricScreen(
             artwork = artwork,
             ink = ink,
             onMore = onMore,
+            onOpenCover = onOpenCover,
         )
         // Weighted fill reaches the system navigation area: no navigationBars padding is added here.
         Box(
@@ -176,6 +181,7 @@ fun LyricScreen(
                             translation = translation,
                             pronunciation = pronunciation,
                             textScale = textScale,
+                            bgTextScale = bgTextScale,
                             horizontalPaddingDp = horizontalPaddingDp,
                             lyricSmartWrap = lyricSmartWrap,
                         )
@@ -205,6 +211,7 @@ private fun LyricTopRow(
     artwork: String,
     ink: Color,
     onMore: () -> Unit,
+    onOpenCover: () -> Unit = {},
 ) {
     // 与图二一致：左侧小封面 + 歌名/歌手，右侧简洁的圆形更多；不再有收起/全屏按钮
     Row(
@@ -215,13 +222,20 @@ private fun LyricTopRow(
             .padding(start = 12.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 封面由播放器旧层绘制（会插值到此处）；这里只留同尺寸占位
-        if (artwork.isBlank()) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
-                    .background(ink.copy(alpha = .12f)),
-            )
-        }
+        // 封面由播放器旧层绘制（会插值到此处）；这里留同尺寸占位并接管点击，
+        // 让点小封面和点歌名一样切回封面页（旧层封面在歌词 View 之下收不到触摸）
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (artwork.isBlank()) ink.copy(alpha = .12f) else Color.Transparent)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenCover,
+                )
+                .semantics { contentDescription = "Cover" },
+        )
         Column(
             // 歌名/歌手由播放器旧层绘制并带插值，这里只占位保持顶栏高度
             Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)

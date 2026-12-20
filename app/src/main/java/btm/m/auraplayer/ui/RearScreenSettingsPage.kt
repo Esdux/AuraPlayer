@@ -104,6 +104,7 @@ fun RearScreenSettingsPage(padding: PaddingValues) {
         tr("player_effect_none", "不显示"),
         tr("player_effect_snow", "降雪"),
         tr("player_effect_rain", "降雨"),
+        tr("player_effect_snow_real", "降雪 (真)"),
     )
 
     LazyColumn(

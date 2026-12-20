@@ -3,6 +3,8 @@ package btm.m.auraplayer.ui
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -64,6 +66,8 @@ import btm.m.auraplayer.ui.player.LocalSongActions
 import btm.m.auraplayer.ui.player.LocalOpenTagEditor
 import btm.m.auraplayer.ui.player.LocalOpenLyricoEditor
 import btm.m.auraplayer.ui.player.LyricoExternalEdit
+import btm.m.auraplayer.ui.player.LocalDeleteSong
+import btm.m.auraplayer.ui.player.SongDeletion
 import btm.m.auraplayer.ui.player.PlayerNavigationGeometry
 import btm.m.auraplayer.ui.player.SongActionRequest
 import btm.m.auraplayer.ui.player.SongActionsSheet
@@ -93,6 +97,7 @@ import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Settings
+import top.yukonga.miuix.kmp.icon.symbol.Sidebar
 import top.yukonga.miuix.kmp.icon.symbol.UploadCloud
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.*
@@ -210,14 +215,21 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     // Lyrico 在独立 Activity 里编辑；菜单收起后会离开组合，launcher 必须挂在根组件上
     var lyricoTarget by remember { mutableStateOf<btm.m.auraplayer.data.Song?>(null) }
     val lyricoEditor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val target = lyricoTarget
+        val returnedUri = result.data?.data?.toString()
+        val target = lyricoTarget ?: returnedUri?.let { uri ->
+            model.songs.firstOrNull { !it.cloud && it.uri == uri }
+                ?: model.current?.takeIf { !it.cloud && it.uri == uri }
+        }
         lyricoTarget = null
-        if (target != null && result.resultCode == android.app.Activity.RESULT_OK) {
+        if (target != null) {
+            // Lyrico 1.6.0 保存后也可能只 finish()，没有 RESULT_OK；只要返回就重读目标文件。
             model.externalTagsEdited(target)
-            Toast.makeText(context, tr("tag_saved", "标签已保存"), Toast.LENGTH_SHORT).show()
+            if (result.resultCode == android.app.Activity.RESULT_OK) {
+                Toast.makeText(context, tr("tag_saved", "标签已保存"), Toast.LENGTH_SHORT).show()
+            }
         }
     }
-    val openLyrico: (btm.m.auraplayer.data.Song) -> Unit = { song ->
+    fun launchLyricoEditor(song: btm.m.auraplayer.data.Song) {
         val intent = LyricoExternalEdit.intent(context, song)
         if (intent == null) {
             Toast.makeText(context, tr("lyrico_not_installed", "未安装 Lyrico 应用"), Toast.LENGTH_SHORT).show()
@@ -231,6 +243,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
             }
         }
     }
+    // MediaStore 的写授权由 Lyrico 在实际保存时申请，Aura 启动前不再预弹系统权限框。
+    val openLyrico: (btm.m.auraplayer.data.Song) -> Unit = { song -> launchLyricoEditor(song) }
     val requestPermission: () -> Unit = {
         if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         else permission.launch(Manifest.permission.READ_MEDIA_AUDIO)
@@ -250,6 +264,44 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
     val seamless = remember { SeamlessNavigationState() }
     val lyricShareTransition = remember { LyricShareTransitionState() }
     val scope = rememberCoroutineScope()
+    // 永久删除：拥有所有文件访问权限时应用内确认后直接删；否则走系统 MediaStore 删除确认弹窗
+    var deleteTarget by remember { mutableStateOf<btm.m.auraplayer.data.Song?>(null) }
+    var deleteConfirmTarget by remember { mutableStateOf<btm.m.auraplayer.data.Song?>(null) }
+    fun showSongDeleted(song: btm.m.auraplayer.data.Song) {
+        model.songDeleted(song)
+        Toast.makeText(context, tr("delete_song_deleted", "已永久删除"), Toast.LENGTH_SHORT).show()
+    }
+    val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val target = deleteTarget
+        deleteTarget = null
+        if (target != null && result.resultCode == android.app.Activity.RESULT_OK) showSongDeleted(target)
+    }
+    fun launchSystemDelete(song: btm.m.auraplayer.data.Song) {
+        try {
+            val uri = Uri.parse(song.uri)
+            val pending = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
+            deleteTarget = song
+            deleteRequest.launch(androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build())
+        } catch (e: Exception) {
+            android.util.Log.e("AuraDelete", "Could not request song deletion", e)
+            Toast.makeText(context, tr("delete_song_failed", "删除失败"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    val requestDeleteSong: (btm.m.auraplayer.data.Song) -> Unit = { song ->
+        if (!song.cloud && song.uri.isNotBlank()) {
+            val uri = runCatching { Uri.parse(song.uri) }.getOrNull()
+            val mediaStore = uri != null && SongDeletion.isMediaStoreUri(uri)
+            when {
+                Environment.isExternalStorageManager() -> deleteConfirmTarget = song
+                mediaStore -> launchSystemDelete(song)
+                else -> scope.launch {
+                    val deleted = withContext(Dispatchers.IO) { SongDeletion.deleteDirectly(context, song) }
+                    if (deleted) showSongDeleted(song)
+                    else Toast.makeText(context, tr("delete_song_failed", "删除失败"), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
     var closing by remember { mutableStateOf(false) }
     var closingIndex by remember { mutableIntStateOf(-1) }
     var searchDetailIndex by remember { mutableIntStateOf(-1) }
@@ -476,8 +528,23 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         settings.maxBackProgress, dismissPage)
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    // Miuix 底栏：宽窗口可在悬浮底栏与侧栏之间互相切换；顶栏开关切到侧栏，侧栏 header 切回底栏。
+    val miuixStyle = settings.navigation == NavigationStyle.MIUIX.preferenceValue ||
+        settings.navigation == NavigationStyle.MIUIX_FLOAT.preferenceValue
+    val wideWindow = isWideNavigationWindow(LocalConfiguration.current.screenWidthDp, LocalConfiguration.current.screenHeightDp)
+    var miuixRailRequested by remember { mutableStateOf(false) }
+    val miuixRailActive = miuixStyle && wideWindow && miuixRailRequested && pages.isEmpty()
+    // 两种 Miuix 样式在宽窗口都把底栏换成顶栏胶囊与可选悬浮侧栏。
+    val miuixTopNavigation = miuixStyle && wideWindow && !miuixRailActive
+    LaunchedEffect(miuixStyle, wideWindow) { if (!miuixStyle || !wideWindow) miuixRailRequested = false }
+    // 侧栏宽度动画不进入组合期：只驱动绘制层位移，页面布局在切换瞬间只重排一次。
+    val miuixRailShift = remember { Animatable(0f) }
+    LaunchedEffect(miuixRailActive) {
+        miuixRailShift.animateTo(if (miuixRailActive) 1f else 0f, tween(220, easing = FastOutSlowInEasing))
+    }
+    val miuixRailInset = if (miuixRailActive) 264.dp else 0.dp
     val navigationBackdrop = if (
-        (settings.navigation == NavigationStyle.HYPER_OS.preferenceValue || settings.homeSidebar.enabled) &&
+        (settings.navigation == NavigationStyle.HYPER_OS.preferenceValue || miuixStyle || settings.homeSidebar.enabled) &&
         LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported()
     ) {
         rememberMiuixLayerBackdrop { drawRect(surface); drawContent() }
@@ -548,6 +615,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
         LocalBannerOverviewOpener provides { bannerOverviewRequest = it },
         LocalOpenTagEditor provides { song -> playerOpen = false; open(tagEditorRoute(song)) },
         LocalOpenLyricoEditor provides openLyrico,
+        LocalDeleteSong provides requestDeleteSong,
         LocalSongActions provides { request -> songActions = request; songActionsOpen = true }) {
         // MIUIX PopupLayout(renderInRootScaffold=true) must be hosted outside recorded pages.
         Scaffold(containerColor = Color.Transparent) {
@@ -592,6 +660,13 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .padding(start = miuixRailInset)
+                        .graphicsLayer {
+                            val rail = 264.dp.toPx()
+                            val progress = miuixRailShift.value
+                            val active = miuixRailInset > 0.dp
+                            translationX = if (active) (progress - 1f) * rail else progress * rail
+                        }
                         .blur(baseBlur.dp)
                         .then(
                             if (settings.homeSidebar.enabled &&
@@ -898,7 +973,7 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                 }
                 }
                 }
-                AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                if (!miuixTopNavigation) AuraBottomBar(selected, model, backdrop, Modifier.align(Alignment.BottomCenter).graphicsLayer {
                     val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
                     val covered = playerHide >= 1f && bannerOverviewProgress <= .001f && homeSidebarProgress <= .001f
                     alpha = if (covered) 0f else (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f) * (1f - homeSidebarProgress * 0.25f)
@@ -925,7 +1000,70 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         }
                     },
                     searchExitProgress = materialChromeExit, miuixBackdrop = navigationBackdrop,
+                    railActive = miuixRailActive,
                     tabs = navigationTabs)
+                AnimatedVisibility(
+                    visible = miuixTopNavigation,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    enter = fadeIn(tween(140)) +
+                        slideInVertically(tween(200, easing = FastOutSlowInEasing)) { -it / 3 },
+                    exit = fadeOut(tween(110)) + slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { -it / 3 },
+                ) {
+                    MiuixTopNavigationBar(
+                        labels = navigationTabs.map { bottomNavigationTabLabel(it) },
+                        selectedIndex = navigationTabs.indexOfFirst { it.ordinal == selected.intValue }.coerceAtLeast(0),
+                        backdrop = backdrop,
+                        navigationBackdrop = navigationBackdrop,
+                        style = settings.navigation,
+                        accent = MiuixTheme.colorScheme.primary,
+                        searchEntry = searchEntry,
+                        searchExitProgress = materialChromeExit,
+                        searchChromeVisibility = searchVisibility,
+                        hideSearchDetailsChrome = inSearchDetails && closingIndex != 0,
+                        onSearchButtonPositioned = {
+                            if (materialChromeExit < .01f && closingIndex < 0) searchButtonBounds = it
+                        },
+                        onSelect = { index -> if (searchEntry == null) selected.intValue = navigationTabs[index].ordinal },
+                        onSidebarToggle = { miuixRailRequested = true },
+                        onSearch = {
+                            if (!closing && MUSIC_SEARCH_ROUTE !in pages) {
+                                model.onSearchOpened()
+                                open(MUSIC_SEARCH_ROUTE)
+                            }
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val playerHide = ((playerExpansion - 0.08f) / 0.42f).coerceIn(0f, 1f)
+                            alpha = (1f - playerHide) * (1f - bannerOverviewProgress * 0.45f) * (1f - homeSidebarProgress * 0.25f)
+                        },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = miuixRailActive && playerExpansion < .01f,
+                    modifier = Modifier.align(Alignment.TopStart),
+                    enter = fadeIn(tween(140)) +
+                        slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { -it / 4 },
+                    exit = fadeOut(tween(110)) + slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { -it / 4 },
+                ) {
+                    MiuixNavigationRail(
+                        tabIds = navigationTabs.map { it.ordinal },
+                        labels = navigationTabs.map { bottomNavigationTabLabel(it) },
+                        selectedIndex = navigationTabs.indexOfFirst { it.ordinal == selected.intValue }.coerceAtLeast(0),
+                        backdrop = navigationBackdrop,
+                        accent = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier,
+                        onSelect = { index -> selected.intValue = navigationTabs[index].ordinal },
+                        onSwitchToBar = { miuixRailRequested = false },
+                        onSearch = {
+                            if (!closing && MUSIC_SEARCH_ROUTE !in pages) {
+                                model.onSearchOpened()
+                                open(MUSIC_SEARCH_ROUTE)
+                            }
+                        },
+                        onSearchButtonPositioned = {
+                            if (materialChromeExit < .01f && closingIndex < 0) searchButtonBounds = it
+                        },
+                    )
+                }
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         val radius = (bannerOverviewProgress * 18f).dp.toPx()
@@ -938,6 +1076,8 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                         navigationBackdrop = navigationBackdrop,
                         secondaryProgress = secondaryProgress,
                         fullWidthDock = inSearchDetails,
+                        miniAtBottom = miuixStyle && wideWindow,
+                        miniLeadingInset = miuixRailInset,
                         chromeExitProgress = if (inSearchDetails) maxOf(materialChromeExit, searchDetailMiniExit) else materialChromeExit,
                         searchChromeVisibility = searchVisibility,
                         prepareMiniBackground = searchEntry == null,
@@ -981,6 +1121,26 @@ private fun AuraShell(model: AuraViewModel, onEnterOobe: () -> Unit = {}) {
                     },
                 )
                 AuraNoticeDialog(model.error != null, tr("notice", "提示"), model.error, model::dismissError)
+                deleteConfirmTarget?.let { target ->
+                    AuraConfirmationDialog(
+                        show = true,
+                        title = tr("delete_song_confirm_title", "永久删除歌曲？"),
+                        summary = tr(
+                            "delete_song_confirm_summary",
+                            "删除后，将从设备中永久移除「%s」的音频文件，且无法恢复。",
+                        ).format(target.title.ifBlank { tr("unknown_title", "未命名歌曲") }),
+                        confirmLabel = tr("delete_song_permanently", "永久删除"),
+                        destructive = true,
+                        onDismissRequest = { deleteConfirmTarget = null },
+                        onConfirm = {
+                            deleteConfirmTarget = null
+                            scope.launch {
+                                val deleted = withContext(Dispatchers.IO) { SongDeletion.deleteDirectly(context, target) }
+                                if (deleted) showSongDeleted(target) else launchSystemDelete(target)
+                            }
+                        },
+                    )
+                }
                 songActions?.let { request -> key(request.song.key) {
                     CompositionLocalProvider(LocalDialogBackdrop provides (request.backdrop ?: backdrop)) {
                         SongActionsSheet(model, request, songActionsOpen, dismiss = { songActionsOpen = false },
@@ -1724,7 +1884,7 @@ private fun DetailPage(route: String, model: AuraViewModel, back: () -> Unit, op
                 SongCreditsPage(songId, model, contentPadding)
             }
             "now_playing_settings" -> NowPlayingSettingsPage(contentPadding, open)
-            "lyrics_settings" -> LyricsSettingsPage(contentPadding, open, model.lyricReaderPreferences)
+            "lyrics_settings" -> LyricsSettingsPage(contentPadding, open, model.lyricReaderPreferences, onLyricSourceChanged = { model.reloadLyricsForSourceSettings() })
             "floating_lyrics" -> FloatingLyricsSettingsPage(contentPadding, open)
             "island_lyrics" -> HyperIslandLyricsSettingsPage(contentPadding)
             "floating_lyrics_material" -> FloatingLyricsMaterialPage(
@@ -1859,10 +2019,13 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
     hideSearchDetailsChrome: Boolean = false,
     onSearchButtonPositioned: ((Rect) -> Unit)? = null,
     miuixBackdrop: MiuixBackdrop? = null,
+    railActive: Boolean = false,
     tabs: List<BottomNavigationTab> = model.settings.value.visibleBottomNavigationTabs()) {
     val settings = model.settings.value
     val liquid = navigationStyle == "liquid_glass"
     val hyperGlass = navigationStyle == NavigationStyle.HYPER_OS.preferenceValue
+    val miuix = navigationStyle == NavigationStyle.MIUIX.preferenceValue
+    val miuixFloat = navigationStyle == NavigationStyle.MIUIX_FLOAT.preferenceValue
     val view = LocalView.current
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.barHeight
@@ -1884,6 +2047,7 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         // Reserve the same outer insets and gap as the original; measure the real pill width.
         val externalButtons = buttonSize + gap
         val barWidth = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.bodyWidth(maxWidth)
+        val fullBarWidth = btm.m.auraplayer.ui.player.PlayerNavigationGeometry.fullWidth(maxWidth)
         val shift = -externalButtons / 2
         val right = maxWidth / 2 + barWidth / 2 + shift
         val centerY = maxHeight - navInset - (8f * .82f).dp - barHeight / 2
@@ -1895,7 +2059,8 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
         val accent by animateColorAsState(MiuixTheme.colorScheme.primary, tween(420, easing = FastOutSlowInEasing))
         Box(Modifier.fillMaxSize().graphicsLayer {
             val exit = navProgress()
-            translationX = shift.toPx()
+            // 官方样式把搜索并入满宽底栏，不再按独立搜索圆钮预留并整体左移。
+            translationX = if (miuixFloat) 0f else shift.toPx()
             val exitDistance = if (searchChromeVisibility == null) barHeight + navInset + 24.dp else 32.dp
             translationY = exit * exitDistance.toPx() + if (liquid) .44.dp.toPx() else 0f
             alpha = 1f - exit
@@ -1906,7 +2071,9 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
             if (navProgress() < .999f) drawContent()
         }) {
             key(tabIds) {
-                if (hyperGlass) {
+                if (railActive) {
+                    // 宽窗口已切到侧栏，底栏不再组合
+                } else if (hyperGlass) {
                     HyperOsGlassNavigation(
                         tabIds = tabIds,
                         labels = labels,
@@ -1920,6 +2087,43 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
                             .width(barWidth),
                         onSelect = onSelect,
                     )
+                } else if (miuix) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = navInset + PlayerNavigationGeometry.bottomSpacing)
+                            .width(barWidth),
+                    ) {
+                        HalcyonFloatingNavigation(
+                            tabIds = tabIds,
+                            labels = labels,
+                            selectedIndex = navSelected.intValue,
+                            backdrop = backdrop,
+                            accent = accent,
+                            height = barHeight,
+                            onSelect = onSelect,
+                        )
+                    }
+                } else if (miuixFloat) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = navInset + PlayerNavigationGeometry.bottomSpacing)
+                            .width(fullBarWidth)
+                            .onGloballyPositioned {
+                                onSearchButtonPositioned?.invoke(it.boundsInWindow(clipBounds = false))
+                            },
+                    ) {
+                        MiuixOfficialFloatingNavigation(
+                            tabIds = tabIds,
+                            labels = labels,
+                            selectedIndex = navSelected.intValue,
+                            labelMode = LabelMode.fromPreference(settings.labels),
+                            backdrop = miuixBackdrop,
+                            accent = accent,
+                            height = barHeight,
+                            onSelect = onSelect,
+                            onSearch = { if (searchChromeVisibility == null && navProgress() < .01f) onSearch() },
+                        )
+                    }
                 } else {
                     CustomNavigation(view, tabs = labels.mapIndexed { index, label ->
                         HostTab(label, "aura.${tabIds[index]}") { onSelect(index) }
@@ -1933,7 +2137,8 @@ internal fun AuraBottomBar(selected: MutableIntState, model: AuraViewModel, back
             }
         }
         var buttonBounds by remember { mutableStateOf<Rect?>(null) }
-        Box(
+        // 官方 Miuix 样式把搜索并入底栏，不再单挂圆钮。
+        if (!railActive && !miuixFloat) Box(
             Modifier.offset(right + gap, centerY - buttonSize / 2).requiredSize(buttonSize)
                 .onGloballyPositioned {
                     val bounds = it.boundsInWindow(clipBounds = false)

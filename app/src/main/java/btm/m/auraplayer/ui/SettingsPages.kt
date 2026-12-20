@@ -442,6 +442,8 @@ internal fun InlineSettingControl(key: InlineSettingKey, model: AuraViewModel) {
                     NavigationStyle.LIQUID_GLASS to tr("nav_liquid", "液态玻璃导航栏"),
                     NavigationStyle.MATERIAL to tr("nav_material", "Material 导航栏"),
                     NavigationStyle.ONE to tr("nav_one", "One UI 导航栏"),
+                    NavigationStyle.MIUIX to tr("nav_miuix", "Miuix 悬浮导航栏"),
+                    NavigationStyle.MIUIX_FLOAT to tr("nav_miuix_float", "Miuix 官方悬浮导航栏"),
                 )
                 val navigation = NavigationStyle.fromPreference(value.navigation)
                 GlassDropdownPreference(

@@ -9,7 +9,9 @@ enum class NavigationStyle(val preferenceValue: String, val displayName: String)
     HARMONY_OS_FLOATING("harmony_os_floating", "Harmony 悬浮导航栏"),
     MATERIAL("material", "Material 导航栏"),
     ONE("one", "One UI 导航栏"),
-    SOFT_GLASS("soft_glass", "柔光玻璃导航栏");
+    SOFT_GLASS("soft_glass", "柔光玻璃导航栏"),
+    MIUIX("miuix", "Miuix 悬浮导航栏"),
+    MIUIX_FLOAT("miuix_float", "Miuix 官方悬浮导航栏");
 
     val layoutStyle: NavigationStyle
         get() = if (this == SOFT_GLASS) HYPER_OS_FLOATING else this
@@ -19,11 +21,11 @@ enum class NavigationStyle(val preferenceValue: String, val displayName: String)
 
     companion object {
         const val PREFERENCE_KEY = "nav_style"
-        const val DEFAULT_VALUE = "hyper_os_floating"
+        const val DEFAULT_VALUE = "miuix"
 
         @JvmStatic
         fun fromPreference(value: String?): NavigationStyle =
-            entries.firstOrNull { it.preferenceValue == value } ?: HYPER_OS_FLOATING
+            entries.firstOrNull { it.preferenceValue == value } ?: MIUIX
     }
 }
 

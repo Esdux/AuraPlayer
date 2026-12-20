@@ -116,6 +116,11 @@ internal fun CoverScreen(
     queueOpen: Boolean = false,
     downloadEnabled: Boolean = true,
     ink: Color = Color.Unspecified,
+    compact: Boolean = false,
+    coverSize: androidx.compose.ui.unit.Dp? = null,
+    titleGap: androidx.compose.ui.unit.Dp? = null,
+    topInset: androidx.compose.ui.unit.Dp = 0.dp,
+    bottomInset: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val surface = LocalPlayerSurfaceStyle.current
     val resolvedInk = if (ink == Color.Unspecified) surface.activeInk else ink
@@ -129,11 +134,16 @@ internal fun CoverScreen(
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     BoxWithConstraints(modifier.fillMaxSize()) {
-        // 封面卡边长：min(80vw, 42vh)，再夹到实际剩余空间内，避免小窗溢出。
-        // 占位高度需覆盖旧层封面实际展开后的高度（约 53% 屏高），否则信息会压在封面上
-        val coverTarget = minOf(maxWidth * .80f, maxHeight * .56f)
+        // 小窗按可用宽高缩放；封面占位直接使用 PlayerHost 计算出的实际 coverSize，
+        // 避免占位高度与旧层封面不一致造成的大块空白。
+        val compactScale = if (compact) {
+            minOf(maxWidth / 400.dp, maxHeight / 620.dp).coerceIn(0.68f, 1f)
+        } else 1f
+        val coverTarget = coverSize?.takeIf { it > 0.dp }
+            ?: minOf(maxWidth * .80f, maxHeight * .56f)
+        val titleTopPadding = titleGap ?: if (compact) 8.dp else 72.dp
         // 与歌词页对齐：整体让出状态栏，横条位置一致
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().padding(top = topInset)) {
             // 1. 顶部一行：只有居中的歌单名（收起/全屏按钮已按要求移除，收起由顶部横条承担）
             Row(
                 Modifier.fillMaxWidth().height(28.dp).padding(horizontal = 4.dp),
@@ -187,15 +197,21 @@ internal fun CoverScreen(
                     val side = minOf(coverTarget, minOf(maxWidth * .92f, maxHeight))
                     val radius = minOf(side / 6f, 28.dp)
                     val shape = RoundedCornerShape(radius)
-                    // 纯尺寸占位：不画图、不投影，封面由播放器旧层绘制
-                    Box(Modifier.size(side))
+                    // 纯尺寸占位：不画图、不投影，封面由播放器旧层绘制。
+                    // 点击占位等同点击歌名：切到歌词页。
+                    Box(Modifier.size(side).clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onOpenLyricPage,
+                    ))
                 }
             }
 
             // 3. 标题 / 歌手 / 音质胶囊，右侧收藏与评论
             Row(
                 // 标题/歌手由旧层绘制并带展开动画；这里透明占位保持后续控件的位置
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 72.dp)
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = titleTopPadding)
+                    .height(62.dp)
                     .graphicsLayer { alpha = 0f },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -233,9 +249,8 @@ internal fun CoverScreen(
                 }
             }
 
-            // 余量放在信息与进度之间：信息紧贴封面，进度与控制贴底
-            // 进度条位置由下方固定块从底部顶上来决定，中间插固定元素只会压缩 weight，
-            // 所以整块下沉要用 offset 做纯视觉位移（见下方进度条与控制行）
+            // 余量放在信息与进度之间：信息紧贴封面，进度与控制贴底。
+            // 小窗同样贴底，底部工具条与全屏保持同一底边距，不再把控件堆在上方。
             Spacer(Modifier.weight(1f))
 
             // 4. 进度条：复用播放器原本的 PlayerProgressSection（含发光/拖拽/无障碍）
@@ -286,15 +301,16 @@ internal fun CoverScreen(
 
             // 5. 五个圆形按钮：模式 / 上一首 / 播放暂停 / 下一首 / 队列
             Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp).height(72.dp)
-                    .offset(y = 7.3.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp * compactScale)
+                    .height(72.dp * compactScale)
+                    .offset(y = 7.3.dp * compactScale),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CircleControl(
                     icon = coverModeIcon(playbackMode),
                     label = coverModeLabel(playbackMode),
-                    buttonSize = 44.dp,
+                    buttonSize = 44.dp * compactScale,
                     ink = resolvedInk,
                     isDark = isDark,
                     onClick = onCyclePlaybackMode,
@@ -302,7 +318,7 @@ internal fun CoverScreen(
                 CircleControl(
                     icon = R.drawable.ic_player_previous,
                     label = "上一首",
-                    buttonSize = 48.dp,
+                    buttonSize = 48.dp * compactScale,
                     ink = resolvedInk,
                     isDark = isDark,
                     onClick = onPrevious,
@@ -310,7 +326,7 @@ internal fun CoverScreen(
                 CircleControl(
                     icon = if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play,
                     label = if (playing) "暂停" else "播放",
-                    buttonSize = 64.dp,
+                    buttonSize = 64.dp * compactScale,
                     ink = resolvedInk,
                     isDark = isDark,
                     emphasis = true,
@@ -319,7 +335,7 @@ internal fun CoverScreen(
                 CircleControl(
                     icon = R.drawable.ic_player_next,
                     label = "下一首",
-                    buttonSize = 48.dp,
+                    buttonSize = 48.dp * compactScale,
                     ink = resolvedInk,
                     isDark = isDark,
                     onClick = onNext,
@@ -327,7 +343,7 @@ internal fun CoverScreen(
                 CircleControl(
                     icon = if (queueOpen) R.drawable.ic_player_queue_on else R.drawable.ic_player_queue,
                     label = "播放队列",
-                    buttonSize = 44.dp,
+                    buttonSize = 44.dp * compactScale,
                     ink = resolvedInk,
                     isDark = isDark,
                     selected = queueOpen,
@@ -339,10 +355,9 @@ internal fun CoverScreen(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(top = 2.dp, bottom = 4.dp)
-                    // 工具行高度对齐设计稿（图标仍 46dp，上下留出呼吸空间）
-                    .height(76.dp),
+                    .padding(top = 2.dp, bottom = if (compact) bottomInset + 2.dp else bottomInset + 4.dp)
+                    // 小窗里工具行压到 52dp，把图标沉到底边；全屏保持设计稿 76dp
+                    .height(if (compact) 52.dp else 76.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

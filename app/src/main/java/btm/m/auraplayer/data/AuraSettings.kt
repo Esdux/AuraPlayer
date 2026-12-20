@@ -386,7 +386,7 @@ enum class BottomNavigationTab(val key: String) {
 }
 
 data class Appearance(
-    val navigation: String = "hyper_os_floating",
+    val navigation: String = "miuix",
     val appGlassMaterial: AppGlassMaterial = AppGlassMaterial.GLASS,
     val liquidGlassVersion: LiquidGlassVersion = LiquidGlassVersion.V26,
     val settingsIconFamily: SettingsIconFamily = SettingsIconFamily.HYPER_OS,
@@ -583,7 +583,7 @@ class AuraSettings(context: Context) {
         )
         val navigationTabKeys = prefs.getStringSet("bottomNavigationTabs", null).orEmpty()
         return Appearance(
-            navigation = prefs.getString("navigation", "hyper_os_floating")!!,
+            navigation = prefs.getString("navigation", "miuix")!!,
             appGlassMaterial = AppGlassMaterial.fromPreference(prefs.getString("navigationGlassMaterial", null)),
             liquidGlassVersion = LiquidGlassVersion.fromPreference(prefs.getInt("liquidGlassVersion", 26)),
             settingsIconFamily = SettingsIconFamily.fromPreference(prefs.getString("settingsIconFamily", null)),

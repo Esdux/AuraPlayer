@@ -1,6 +1,9 @@
 package btm.m.auraplayer.ui
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -11,6 +14,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -19,13 +24,15 @@ import btm.m.auraplayer.data.isXiaomiOrRedmiBrand
 import btm.m.auraplayer.lyrics.LyricReaderBackgroundColorMode
 import btm.m.auraplayer.lyrics.LyricReaderBackgroundStyle
 import btm.m.auraplayer.lyrics.LyricReaderPreferences
-import btm.m.auraplayer.playback.LyricCopyMode
+import btm.m.auraplayer.playback.*
+import kotlin.math.roundToInt
 
 @Composable
 fun LyricsSettingsPage(
     padding: PaddingValues,
     open: (String) -> Unit = {},
     readerPreferences: LyricReaderPreferences,
+    onLyricSourceChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
@@ -46,6 +53,10 @@ fun LyricsSettingsPage(
     var canDrawFloatingLyrics by remember { mutableStateOf(FloatingLyricsBrandAdapter.canDrawOverlays(context)) }
     var pendingFloatingLyricsEnable by remember { mutableStateOf(false) }
     var showFloatingLyricsPermDialog by remember { mutableStateOf(false) }
+    var pendingLyricTheme by remember { mutableStateOf<LyricTheme?>(null) }
+    val lyricThemeItems = lyricThemeLabels()
+    val immersion = updateTransition(state.immersiveLyrics, label = "lyrics-immersive-setting")
+    val immersionBlur by immersion.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
 
     LifecycleResumeEffect(Unit) {
         val granted = FloatingLyricsBrandAdapter.canDrawOverlays(context)
@@ -63,9 +74,13 @@ fun LyricsSettingsPage(
     val listState = rememberLazyListState()
     HandleSettingsHighlightScroll(listState) { targetId ->
         when (targetId) {
-            "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 0
-            "llm_translation", "lyric_copy_mode" -> 1
-            "floating_lyrics", "island_lyrics" -> 2
+            "lyrics_display", "player_lyric_theme", "lyric_theme_tokyo_time", "lyric_theme_tokyo_landmark",
+            "player_lyrics_awake", "player_lyrics_immersive", "player_immersive_delay",
+            "player_lyric_smart_wrap", "player_main_lyric_scale", "player_bg_lyric_scale",
+            "player_lyric_auto_upgrade", "player_lyric_format_priority", "player_lyric_metadata_filter" -> 0
+            "prefer_lyric_library", "lyric_library", "prefer_embedded_lyrics", "lyric_reader_background_style" -> 1
+            "llm_translation", "lyric_copy_mode" -> 2
+            "floating_lyrics", "island_lyrics" -> 3
             else -> null
         }
     }
@@ -76,6 +91,108 @@ fun LyricsSettingsPage(
         contentPadding = padding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "lyrics_player_display") {
+            Group(tr("lyrics", "歌词")) {
+                SettingsHighlightItem("player_lyric_theme") {
+                    GlassDropdownPreference(
+                        tr("player_lyric_theme", "歌词主题"),
+                        lyricThemeItems,
+                        state.lyricTheme.ordinal,
+                        backdrop = LocalToolbarBackdrop.current,
+                    ) { index ->
+                        val picked = LyricTheme.entries[index]
+                        if (shouldPromptLyricThemePowerNotice(picked, state.lyricThemePowerNoticeDismissed)) {
+                            pendingLyricTheme = picked
+                        } else {
+                            store.update { it.copy(lyricTheme = picked) }
+                        }
+                    }
+                }
+                BlurAnimatedVisibility(
+                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
+                    label = "player-tokyo-scene-time-setting",
+                ) {
+                    SettingsHighlightItem("lyric_theme_tokyo_time") {
+                        GlassDropdownPreference(
+                            tr("lyric_theme_tokyo_time", "东京景色时段"),
+                            tokyoSceneTimeLabels(),
+                            state.tokyoSceneTime.ordinal,
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            store.update { it.copy(tokyoSceneTime = TokyoSceneTime.entries[index]) }
+                        }
+                    }
+                }
+                BlurAnimatedVisibility(
+                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
+                    label = "player-tokyo-scene-landmark-setting",
+                ) {
+                    SettingsHighlightItem("lyric_theme_tokyo_landmark") {
+                        GlassDropdownPreference(
+                            tr("lyric_theme_tokyo_landmark", "东京景色"),
+                            tokyoSceneLandmarkLabels(),
+                            state.tokyoSceneLandmark.ordinal,
+                            backdrop = LocalToolbarBackdrop.current,
+                        ) { index ->
+                            store.update { it.copy(tokyoSceneLandmark = TokyoSceneLandmark.entries[index]) }
+                        }
+                    }
+                }
+                SettingsHighlightItem("player_lyrics_awake") {
+                    SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
+                }
+                SettingsHighlightItem("player_lyrics_immersive") {
+                    SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
+                }
+                SettingsHighlightItem("player_lyric_smart_wrap") {
+                    SwitchPreference(tr("player_lyric_smart_wrap", "歌词智能换行"), checked = state.lyricSmartWrap) { value -> store.update { it.copy(lyricSmartWrap = value) } }
+                }
+                immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
+                    SettingsHighlightItem("player_immersive_delay") {
+                        Box(Modifier.blur(immersionBlur.dp)) {
+                            SliderPreference(tr("player_immersive_delay", "沉浸等待时间"), state.immersiveSeconds.toFloat(), 0f..30f,
+                                "${state.immersiveSeconds} s", steps = 29, defaultValue = 5f) { value -> store.update { it.copy(immersiveSeconds = value.roundToInt()) } }
+                        }
+                    }
+                }
+                SettingsHighlightItem("player_main_lyric_scale") {
+                    SliderPreference(
+                        title = tr("player_main_lyric_scale", "主歌词缩放"),
+                        value = state.mainLyricScalePercent,
+                        range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
+                        valueText = formatLyricScalePercent(state.mainLyricScalePercent),
+                        defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                        centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                    ) { value ->
+                        store.update { it.copy(mainLyricScalePercent = clampLyricScalePercent(value)) }
+                    }
+                }
+                SettingsHighlightItem("player_bg_lyric_scale") {
+                    SliderPreference(
+                        title = tr("player_bg_lyric_scale", "翻译与发音缩放"),
+                        value = state.bgLyricScalePercent,
+                        range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
+                        valueText = formatLyricScalePercent(state.bgLyricScalePercent),
+                        defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                        centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
+                    ) { value ->
+                        store.update { it.copy(bgLyricScalePercent = clampLyricScalePercent(value)) }
+                    }
+                }
+                // 歌词格式优先级（可拖动排序）与自动升级
+                SettingsHighlightItem("player_lyric_auto_upgrade") {
+                    LyricAutoUpgradePreference(state, store, onChanged = onLyricSourceChanged)
+                }
+                SettingsHighlightItem("player_lyric_format_priority") {
+                    LyricFormatPriorityPreference(state, store, onChanged = onLyricSourceChanged)
+                }
+                // 头尾元数据行清理与自定义规则
+                SettingsHighlightItem("player_lyric_metadata_filter") {
+                    LyricMetadataPreferences(state, store)
+                }
+            }
+        }
         item(key = "lyrics_source_library") {
             Group(tr("lyrics_group_source_library", "来源与歌词库")) {
                 SettingsHighlightItem("prefer_lyric_library") {
@@ -276,6 +393,19 @@ fun LyricsSettingsPage(
             showFloatingLyricsPermDialog = false
             pendingFloatingLyricsEnable = true
             FloatingLyricsBrandAdapter.openOverlayPermissionSettings(context)
+        },
+    )
+    LyricThemePowerWarningDialog(
+        pendingTheme = pendingLyricTheme,
+        onDismiss = { pendingLyricTheme = null },
+        onConfirm = { chosen, dontShowAgain ->
+            store.update {
+                it.copy(
+                    lyricTheme = chosen,
+                    lyricThemePowerNoticeDismissed = it.lyricThemePowerNoticeDismissed || dontShowAgain,
+                )
+            }
+            pendingLyricTheme = null
         },
     )
 }

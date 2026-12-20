@@ -62,7 +62,7 @@ final class LyricTransition {
     }
 
     boolean update(LyricFocus focus, float[] base, int dots, float aboveAlpha,
-                   float fitTarget, float dt, boolean snap) {
+                   float fitTarget, float dt, boolean snap, float exitTau) {
         if (positions.length != base.length) reset(base);
         moving = false;
         boolean changed = false;
@@ -72,7 +72,7 @@ final class LyricTransition {
                     ? aboveAlpha : 1f;
             float targetPosition = focus.position(index, base);
             float nextAlpha = snap ? targetAlpha : ease(alpha[index], targetAlpha, dt,
-                    targetAlpha < alpha[index] ? 0.22f : 0.10f, 0.003f);
+                    targetAlpha < alpha[index] ? exitTau : 0.10f, 0.003f);
             float nextPosition = targetPosition;
             changed |= nextAlpha != alpha[index] || nextPosition != positions[index];
             alpha[index] = nextAlpha;

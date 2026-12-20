@@ -46,17 +46,13 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
     }
     val transition = updateTransition(state.hasBlurControl, label = "player-blur-setting")
     val blur by transition.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
-    val immersion = updateTransition(state.immersiveLyrics, label = "player-immersive-setting")
-    val immersionBlur by immersion.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     val fullScreen = updateTransition(state.theme == PlayerTheme.FULLSCREEN, label = "player-glass-setting")
     val glassBlur by fullScreen.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     // 「Material 混色强度」跟页面背景走：背景覆盖主题时始终可调，主题本身是 Material 时也保留（老行为不变）
     val mixSetting = updateTransition(state.backgroundOverride || state.theme == PlayerTheme.MATERIAL, label = "player-material-mix-setting")
     val mixBlur by mixSetting.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
-    var pendingLyricTheme by remember { mutableStateOf<LyricTheme?>(null) }
     var pendingSpatialNotice by remember { mutableStateOf(false) }
     var pendingSpatialCoverNotice by remember { mutableStateOf(false) }
-    val lyricThemeItems = lyricThemeLabels()
     val selectedDepthModel = SpatialDepthModel.byId(state.spatialCoverDepthModel)
     val selectedMattingModel = SpatialMattingModel.byId(state.spatialCoverMattingModel)
     val spatialModelsReady = remember(context, selectedDepthModel, selectedMattingModel, state.spatialCover) {
@@ -301,83 +297,6 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
             }
         }
         item {
-            Group(tr("lyrics", "歌词")) {
-                GlassDropdownPreference(
-                    tr("player_lyric_theme", "歌词主题"),
-                    lyricThemeItems,
-                    state.lyricTheme.ordinal,
-                    backdrop = LocalToolbarBackdrop.current,
-                ) { index ->
-                    val picked = LyricTheme.entries[index]
-                    if (shouldPromptLyricThemePowerNotice(picked, state.lyricThemePowerNoticeDismissed)) {
-                        pendingLyricTheme = picked
-                    } else {
-                        store.update { it.copy(lyricTheme = picked) }
-                    }
-                }
-                BlurAnimatedVisibility(
-                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
-                    label = "player-tokyo-scene-time-setting",
-                ) {
-                    GlassDropdownPreference(
-                        tr("lyric_theme_tokyo_time", "东京景色时段"),
-                        tokyoSceneTimeLabels(),
-                        state.tokyoSceneTime.ordinal,
-                        backdrop = LocalToolbarBackdrop.current,
-                    ) { index ->
-                        store.update { it.copy(tokyoSceneTime = TokyoSceneTime.entries[index]) }
-                    }
-                }
-                BlurAnimatedVisibility(
-                    visible = state.lyricTheme == LyricTheme.TOKYO_CITYSCAPE,
-                    label = "player-tokyo-scene-landmark-setting",
-                ) {
-                    GlassDropdownPreference(
-                        tr("lyric_theme_tokyo_landmark", "东京景色"),
-                        tokyoSceneLandmarkLabels(),
-                        state.tokyoSceneLandmark.ordinal,
-                        backdrop = LocalToolbarBackdrop.current,
-                    ) { index ->
-                        store.update { it.copy(tokyoSceneLandmark = TokyoSceneLandmark.entries[index]) }
-                    }
-                }
-                SwitchPreference(tr("player_lyrics_awake", "显示歌词时屏幕常亮"), checked = state.keepLyricsAwake) { value -> store.update { it.copy(keepLyricsAwake = value) } }
-                SwitchPreference(tr("player_lyrics_immersive", "歌词自动沉浸"), checked = state.immersiveLyrics) { value -> store.update { it.copy(immersiveLyrics = value) } }
-                SwitchPreference(tr("player_lyric_smart_wrap", "歌词智能换行"), checked = state.lyricSmartWrap) { value -> store.update { it.copy(lyricSmartWrap = value) } }
-                immersion.AnimatedVisibility(visible = { it }, enter = fadeIn(tween(220)) + expandVertically(tween(220)),
-                    exit = fadeOut(tween(220)) + shrinkVertically(tween(220))) {
-                    Box(Modifier.blur(immersionBlur.dp)) {
-                        SliderPreference(tr("player_immersive_delay", "沉浸等待时间"), state.immersiveSeconds.toFloat(), 0f..30f,
-                            "${state.immersiveSeconds} s", steps = 29, defaultValue = 5f) { value -> store.update { it.copy(immersiveSeconds = value.roundToInt()) } }
-                    }
-                }
-                SliderPreference(
-                    title = tr("player_main_lyric_scale", "主歌词缩放"),
-                    value = state.mainLyricScalePercent,
-                    range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
-                    valueText = formatLyricScalePercent(state.mainLyricScalePercent),
-                    defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                    centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                ) { value ->
-                    store.update { it.copy(mainLyricScalePercent = clampLyricScalePercent(value)) }
-                }
-                SliderPreference(
-                    title = tr("player_bg_lyric_scale", "翻译与发音缩放"),
-                    value = state.bgLyricScalePercent,
-                    range = LYRIC_SCALE_MIN_PERCENT..LYRIC_SCALE_MAX_PERCENT,
-                    valueText = formatLyricScalePercent(state.bgLyricScalePercent),
-                    defaultValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                    centerValue = LYRIC_SCALE_DEFAULT_PERCENT,
-                ) { value ->
-                    store.update { it.copy(bgLyricScalePercent = clampLyricScalePercent(value)) }
-                }
-                // 歌词格式优先级（可拖动排序）与自动升级
-                btm.m.auraplayer.ui.LyricSourcePreferences(state, store)
-                // 头尾元数据行清理与自定义规则
-                btm.m.auraplayer.ui.LyricMetadataPreferences(state, store)
-            }
-        }
-        item {
             Group(tr("experimental_features", "实验性功能")) {
                 SwitchPreference(
                     title = tr("player_spatial_lyrics", "空间歌词效果"),
@@ -461,19 +380,6 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}) 
             }
         }
     }
-    LyricThemePowerWarningDialog(
-        pendingTheme = pendingLyricTheme,
-        onDismiss = { pendingLyricTheme = null },
-        onConfirm = { chosen, dontShowAgain ->
-            store.update {
-                it.copy(
-                    lyricTheme = chosen,
-                    lyricThemePowerNoticeDismissed = it.lyricThemePowerNoticeDismissed || dontShowAgain,
-                )
-            }
-            pendingLyricTheme = null
-        },
-    )
     SpatialLyricsPowerWarningDialog(
         show = pendingSpatialNotice,
         onDismiss = { pendingSpatialNotice = false },
@@ -539,6 +445,7 @@ internal fun playerWeatherLabels(): List<String> = listOf(
     tr("player_effect_none", "不显示"),
     tr("player_effect_snow", "降雪"),
     tr("player_effect_rain", "降雨"),
+    tr("player_effect_snow_real", "降雪 (真)"),
 )
 
 /** 下载保存位置预设（MediaStore 相对路径，不含结尾斜杠） */

@@ -13,7 +13,7 @@ enum class PlayerTheme { AURORA, AURORA_BLUR, BLUR, COLOR, FULLSCREEN, MATERIAL,
 enum class PlayerColorTheme { FOLLOW_APP, LIGHT, DARK }
 enum class GlowProgressStyle { OFF, HYPER, ONE }
 enum class MaterialPlayerBackground { MATERIAL, BLUR, AURORA, AURORA_BLUR }
-enum class PlayerWeather { NONE, SNOW, RAIN }
+enum class PlayerWeather { NONE, SNOW, RAIN, SNOW_REAL }
 enum class CoverAnimation { DEFAULT, CARD, BLUR, COVER, PAGE, STACK, VERTICAL_FLIP, HORIZONTAL_FLIP }
 enum class CoverTheme { SQUARE, COVERFLOW, TILED }
 enum class StatusBarHideMode { NEVER, ALWAYS, NOW_PLAYING_ONLY, LANDSCAPE_ONLY }

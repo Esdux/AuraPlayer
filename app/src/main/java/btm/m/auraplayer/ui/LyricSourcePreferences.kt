@@ -35,7 +35,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  *   LyricSourcePreferences(state, store)
  */
 @Composable
-internal fun LyricSourcePreferences(state: NowPlayingConfig, store: NowPlayingSettings) {
+internal fun LyricAutoUpgradePreference(state: NowPlayingConfig, store: NowPlayingSettings, onChanged: () -> Unit = {}) {
     SwitchPreference(
         title = tr("player_lyric_auto_upgrade", "自动升级歌词源"),
         summary = tr(
@@ -43,13 +43,30 @@ internal fun LyricSourcePreferences(state: NowPlayingConfig, store: NowPlayingSe
             "当前歌词缺逐字或翻译时，按下面的优先级换用分数更高的源",
         ),
         checked = state.lyricAutoUpgrade,
-    ) { value -> store.update { it.copy(lyricAutoUpgrade = value) } }
+    ) { value ->
+        store.update { it.copy(lyricAutoUpgrade = value) }
+        onChanged()
+    }
+}
+
+@Composable
+internal fun LyricFormatPriorityPreference(state: NowPlayingConfig, store: NowPlayingSettings, onChanged: () -> Unit = {}) {
     LyricFormatPriorityList(
         priority = LyricFormat.sanitizePriority(state.lyricFormatPriority),
         onOrderChange = { next ->
             store.update { it.copy(lyricFormatPriority = next.map { format -> format.name }) }
+            onChanged()
         },
     )
+}
+
+/** 兼容旧调用：设置页里应把两段分别放进独立的 SettingsHighlightItem，避免 Box 多子项互相覆盖。 */
+@Composable
+internal fun LyricSourcePreferences(state: NowPlayingConfig, store: NowPlayingSettings, onChanged: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth()) {
+        LyricAutoUpgradePreference(state, store, onChanged)
+        LyricFormatPriorityPreference(state, store, onChanged)
+    }
 }
 
 /**
