@@ -811,14 +811,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         image,
                     )
                 }
-                if (BuildConfig.DEBUG) {
-                    val key = result?.memoryCacheKey
-                    val cache = loader.memoryCache
-                    android.util.Log.d(
-                        "AuraCoverPreload",
-                        "preload done neighbor=${song.key} source=${result?.dataSource} present=${key != null && cache?.get(key) != null} cache=${cache?.size}/${cache?.maxSize} keys=${cache?.keys?.size} imageBytes=${image?.size} dims=${image?.width}x${image?.height} cacheKey=$key artwork=$artwork",
-                    )
-                }
             }
         }
     }

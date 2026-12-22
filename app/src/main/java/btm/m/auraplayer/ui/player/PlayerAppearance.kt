@@ -654,9 +654,6 @@ internal fun AnimatedPlayerArtwork(
     val currentRequest = remember(current, context, hdrDatabase, hdrGeneration, hdrLabel) {
         val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), current)?.key
         val preloaded = PreloadedCoverCache.get(PreloadedCoverCache.key(current, hdrDatabase, hdrGeneration, hdrLabel))
-        if (btm.m.auraplayer.BuildConfig.DEBUG) {
-            android.util.Log.d("AuraCoverPreload", "request artwork=$current preloaded=${preloaded != null} memoryPlaceholder=${placeholderKey != null}")
-        }
         ImageRequest.Builder(context)
             .data(current)
             .size(1600)
@@ -694,14 +691,6 @@ internal fun AnimatedPlayerArtwork(
                     PreloadedCoverCache.key(current, hdrDatabase, hdrGeneration, hdrLabel),
                     state.result.image,
                 )
-                if (btm.m.auraplayer.BuildConfig.DEBUG) {
-                    val memoryCache = SingletonImageLoader.get(context).memoryCache
-                    val image = state.result.image
-                    android.util.Log.d(
-                        "AuraCoverPreload",
-                        "display source=${state.result.dataSource} cache=${memoryCache?.size}/${memoryCache?.maxSize} keys=${memoryCache?.keys?.size} imageBytes=${image.size} dims=${image.width}x${image.height} cacheKey=${state.result.memoryCacheKey} data=${state.result.request.data} artwork=$current",
-                    )
-                }
                 btm.m.auraplayer.ui.recordCoverAspectRatio(
                     current,
                     state.result.image.width.toFloat(),
