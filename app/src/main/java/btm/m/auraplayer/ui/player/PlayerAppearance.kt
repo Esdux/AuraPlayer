@@ -636,24 +636,33 @@ internal fun AnimatedPlayerArtwork(
     val hdrDatabase = playerHdrCoverDatabase(hdrEligible)
     val hdrRevision = hdrDatabase?.gainRevision?.collectAsState()?.value
     val hdrGeneration = remember(hdrDatabase, current, currentKey, hdrRevision) { hdrDatabase?.cacheGeneration }
-    val previousRequest = remember(previous, context) {
+    val previousRequest = remember(previous, context, hdrDatabase, hdrGeneration) {
         previous?.let {
             val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), it)?.key
+            val preloaded = PreloadedCoverCache.getForArtwork(it, hdrDatabase, hdrGeneration)
             ImageRequest.Builder(context)
                 .data(it)
                 .size(1600)
                 .precision(Precision.INEXACT)
-                .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
+                .apply {
+                    if (preloaded != null) placeholder(preloaded)
+                    if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey)
+                }
                 .build()
         }
     }
     val currentRequest = remember(current, context, hdrDatabase, hdrGeneration, hdrLabel) {
         val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), current)?.key
+        val preloaded = PreloadedCoverCache.get(PreloadedCoverCache.key(current, hdrDatabase, hdrGeneration, hdrLabel))
+        if (btm.m.auraplayer.BuildConfig.DEBUG) {
+            android.util.Log.d("AuraCoverPreload", "request artwork=$current preloaded=${preloaded != null} memoryPlaceholder=${placeholderKey != null}")
+        }
         ImageRequest.Builder(context)
             .data(current)
             .size(1600)
             .precision(Precision.INEXACT)
             .apply {
+                if (preloaded != null) placeholder(preloaded)
                 if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey)
                 applyPlayerHdrCover(hdrDatabase, hdrGeneration, hdrLabel, current)
             }
@@ -681,6 +690,10 @@ internal fun AnimatedPlayerArtwork(
                 .frame(true),
             contentScale = ContentScale.Crop,
             onSuccess = { state ->
+                PreloadedCoverCache.put(
+                    PreloadedCoverCache.key(current, hdrDatabase, hdrGeneration, hdrLabel),
+                    state.result.image,
+                )
                 if (btm.m.auraplayer.BuildConfig.DEBUG) {
                     val memoryCache = SingletonImageLoader.get(context).memoryCache
                     val image = state.result.image

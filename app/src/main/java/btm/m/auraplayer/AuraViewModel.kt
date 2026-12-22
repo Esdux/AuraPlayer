@@ -35,6 +35,7 @@ import btm.m.auraplayer.playback.PLAYBACK_SPEED_RANGE
 import btm.m.auraplayer.playback.SleepTimerEnd
 import btm.m.auraplayer.tags.AudioTagFiles
 import btm.m.auraplayer.tags.LocalAudioTags
+import btm.m.auraplayer.ui.player.PreloadedCoverCache
 import btm.m.auraplayer.ui.player.applyPlayerHdrCover
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
@@ -796,13 +797,23 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 request.applyPlayerHdrCover(hdrDatabase, hdrGeneration, song.hdrCoverLabel(), artwork)
             }
             val disposable = loader.enqueue(request.build())
-            if (BuildConfig.DEBUG) {
-                android.util.Log.d("AuraCoverPreload", "enqueue neighbor=${song.key} artwork=$artwork")
-                viewModelScope.launch {
-                    val result = runCatching { disposable.job.await() }.getOrNull() as? coil3.request.SuccessResult
+            viewModelScope.launch {
+                val result = runCatching { disposable.job.await() }.getOrNull() as? coil3.request.SuccessResult
+                val image = result?.image
+                if (image != null) {
+                    PreloadedCoverCache.put(
+                        PreloadedCoverCache.key(
+                            artwork,
+                            hdrDatabase,
+                            hdrGeneration,
+                            if (hdrDatabase != null) song.hdrCoverLabel() else null,
+                        ),
+                        image,
+                    )
+                }
+                if (BuildConfig.DEBUG) {
                     val key = result?.memoryCacheKey
                     val cache = loader.memoryCache
-                    val image = result?.image
                     android.util.Log.d(
                         "AuraCoverPreload",
                         "preload done neighbor=${song.key} source=${result?.dataSource} present=${key != null && cache?.get(key) != null} cache=${cache?.size}/${cache?.maxSize} keys=${cache?.keys?.size} imageBytes=${image?.size} dims=${image?.width}x${image?.height} cacheKey=$key artwork=$artwork",
