@@ -682,9 +682,11 @@ internal fun AnimatedPlayerArtwork(
             contentScale = ContentScale.Crop,
             onSuccess = { state ->
                 if (btm.m.auraplayer.BuildConfig.DEBUG) {
+                    val memoryCache = SingletonImageLoader.get(context).memoryCache
+                    val image = state.result.image
                     android.util.Log.d(
                         "AuraCoverPreload",
-                        "display source=${state.result.dataSource} cacheKey=${state.result.memoryCacheKey} data=${state.result.request.data} artwork=$current",
+                        "display source=${state.result.dataSource} cache=${memoryCache?.size}/${memoryCache?.maxSize} keys=${memoryCache?.keys?.size} imageBytes=${image.size} dims=${image.width}x${image.height} cacheKey=${state.result.memoryCacheKey} data=${state.result.request.data} artwork=$current",
                     )
                 }
                 btm.m.auraplayer.ui.recordCoverAspectRatio(

@@ -801,9 +801,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch {
                     val result = runCatching { disposable.job.await() }.getOrNull() as? coil3.request.SuccessResult
                     val key = result?.memoryCacheKey
+                    val cache = loader.memoryCache
+                    val image = result?.image
                     android.util.Log.d(
                         "AuraCoverPreload",
-                        "preload done neighbor=${song.key} source=${result?.dataSource} present=${key != null && loader.memoryCache?.get(key) != null} cacheKey=$key artwork=$artwork",
+                        "preload done neighbor=${song.key} source=${result?.dataSource} present=${key != null && cache?.get(key) != null} cache=${cache?.size}/${cache?.maxSize} keys=${cache?.keys?.size} imageBytes=${image?.size} dims=${image?.width}x${image?.height} cacheKey=$key artwork=$artwork",
                     )
                 }
             }
