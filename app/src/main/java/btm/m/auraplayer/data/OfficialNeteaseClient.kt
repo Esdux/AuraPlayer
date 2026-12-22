@@ -21,8 +21,8 @@ internal class OfficialNeteaseClient(
     private val webOrigin: String = "https://music.163.com",
     private val streamOrigin: String = "https://interface.music.163.com",
     private val eapiOrigin: String = "https://interfacepc.music.163.com",
-    private val clientlogOrigin: String = "https://clientlog.music.163.com",
-    private val clientlog3Origin: String = "https://clientlog3.music.163.com",
+    private val clientlogOrigin: String = "https://music.163.com",
+    private val clientlog3Origin: String = "https://music.163.com",
     private val metadataCache: CloudMetadataCache? = null,
 ) {
     private val deviceId: String = java.util.UUID.randomUUID().toString().replace("-", "").uppercase()

@@ -996,6 +996,7 @@ class PlaybackService : MediaSessionService() {
                                 putString("artists", item.optString("artists", "[]"))
                                 item.optString("provider").takeIf(String::isNotEmpty)?.let { putString("provider", it) }
                                 item.optString("albumRemoteId").takeIf(String::isNotEmpty)?.let { putString("albumRemoteId", it) }
+                                item.optLong("neteaseSongId", 0L).takeIf { it > 0L }?.let { putLong("neteaseSongId", it) }
                             })
                             .setDurationMs(item.optLong("duration", 0L))
                             .setArtworkUri(item.optString("artwork").takeIf(String::isNotBlank)?.let(Uri::parse))
@@ -1050,6 +1051,7 @@ class PlaybackService : MediaSessionService() {
                 put("artists", md.extras?.getString("artists") ?: "[]")
                 md.extras?.getString("provider")?.let { put("provider", it) }
                 md.extras?.getString("albumRemoteId")?.let { put("albumRemoteId", it) }
+                md.extras?.getLong("neteaseSongId")?.takeIf { it > 0L }?.let { put("neteaseSongId", it) }
                 put("duration", md.durationMs ?: 0L)
                 put("artwork", md.artworkUri?.toString().orEmpty())
             }.toString())

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.data.workshopPluginId
+import btm.m.auraplayer.local.LocalPlaybackSource
 import btm.m.auraplayer.playback.LyricTranslationSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -59,19 +60,6 @@ class LyricsRepository(
 
     private fun inferLyricFormat(lines: List<LyricLine>): LyricFormat =
         if (lines.any { it.hasWords() }) LyricFormat.KRC else LyricFormat.LRC
-
-    /** 当前歌词质量快照。来源名次固定 0，避免本地歌词因没有在线来源名次而被误判成需要升级。 */
-    private fun qualityCandidate(lines: List<LyricLine>, format: LyricFormat, durationMs: Long): LyricCandidate {
-        val lyricDuration = lines.maxOfOrNull { it.end } ?: 0
-        return LyricCandidate(
-            format = format,
-            hasWordByWord = lines.any { it.hasWords() },
-            hasTranslation = lines.any { !it.translation.isNullOrBlank() },
-            hasRoma = lines.any { !it.roma.isNullOrBlank() },
-            durationMatch = DurationMatch.of(lyricDuration, durationMs.toInt()),
-            sourcePriority = 0,
-        )
-    }
 
     /** 自动升级只在缺逐字或翻译时触发；齐了两样的歌词不再重复联网。 */
     private fun needsUpgrade(lines: List<LyricLine>): Boolean =
@@ -157,23 +145,33 @@ class LyricsRepository(
                     .getOrDefault(emptyList())
             }
         } else emptyList()
-        var own = if (libraryLines.isNotEmpty()) {
-            libraryLines
-        } else if (isWorkshop) {
-            sourceLyrics
-        } else {
-            withContext(Dispatchers.IO) {
-                if (song.cloud) readDiskLyrics(song.key) else local(song)
-            }
-        }
         val fromLibrary = libraryLines.isNotEmpty()
-        val preferEmbedded = !song.cloud && preferEmbeddedLyricsProvider()
-        val fromCloudDiskCache = !fromLibrary && song.cloud && own.isNotEmpty()
+        val preferEmbeddedSetting = preferEmbeddedLyricsProvider()
+        // 在线歌曲命中了本地文件时，按本地曲目的方式读取内嵌/同名歌词；索引只读内存快照，不阻塞主线程。
+        val localLyrics = if (song.cloud && !isWorkshop && !fromLibrary && preferEmbeddedSetting) {
+            withContext(Dispatchers.IO) {
+                LocalPlaybackSource.localUri(context, song)?.let { localUri ->
+                    local(song.copy(uri = localUri, cloud = false))
+                }.orEmpty()
+            }
+        } else emptyList()
+        val fromLocal = localLyrics.isNotEmpty()
+        var ownFromLocal = fromLocal
+        var own = when {
+            fromLibrary -> libraryLines
+            isWorkshop -> sourceLyrics
+            fromLocal -> localLyrics
+            song.cloud -> withContext(Dispatchers.IO) { readDiskLyrics(song.key) }
+            else -> withContext(Dispatchers.IO) { local(song) }
+        }
+        val preferEmbedded = (fromLocal || !song.cloud) && preferEmbeddedSetting
+        val fromCloudDiskCache = !fromLibrary && !fromLocal && song.cloud && own.isNotEmpty()
         val upgrade = upgradeSettings()
         val wantsUpgrade = upgrade.enabled && own.isNotEmpty() && needsUpgrade(own)
-        // 来源标签跟着实际取到的那份走：歌词库 / 云端磁盘缓存 / 本地内嵌。
+        // 来源标签跟着实际取到的那份走：歌词库 / 本地内嵌 / 云端磁盘缓存 / 本地。
         primarySource = when {
             fromLibrary -> "library"
+            fromLocal -> "local"
             song.cloud -> "cache"
             else -> "local"
         }
@@ -192,7 +190,7 @@ class LyricsRepository(
             val resolved = snapshot()
             if (own.isNotEmpty()) {
                 updateResolvedLyrics(song.key, resolved)
-                if (persistCloud && song.cloud && !fromLibrary) {
+                if (persistCloud && song.cloud && !fromLibrary && !ownFromLocal) {
                     withContext(Dispatchers.IO) { writeDiskLyrics(song.key, own) }
                 }
             }
@@ -301,8 +299,8 @@ class LyricsRepository(
                     OnlineLyrics.ask(source, query)?.let { LyricParse.parse(it.body, it.translation, it.roma) }.orEmpty()
                 } }
             }
-            // 已有歌词只允许按质量升级（richer/upgraded），不按在线来源名次硬覆盖：
-            // 歌词库 / 云端磁盘缓存 / 优先内嵌这三条早退来源原本就应保护主歌词。
+            // 已有歌词只允许按「内容差异 < 10% 且格式优先级更高」自动升级，不按在线来源名次硬覆盖：
+            // 歌词库 / 本地内嵌 / 云端磁盘缓存这三条早退来源原本就应保护主歌词。
             val keepExisting = own.isNotEmpty() && (fromLibrary || fromCloudDiskCache || preferEmbedded)
             var rank = if (own.isEmpty() || !keepExisting) Int.MAX_VALUE else -1
             var grace: Answer? = null
@@ -332,22 +330,21 @@ class LyricsRepository(
                         continue
                     }
                     val rows = LyricParse.splitInlineTranslations(answer.lines)
-                    // 本地/内嵌歌词让 rank 停在 -1，会把所有在线结果挡在外面：内嵌只有逐行时，
-                    // 在线的逐字版本永远上不来（生活革命 PEDRO. 默认走内嵌逐行）。
-                    // 手头没有逐字轴、而这份在线结果有逐字轴，就让在线这份当主歌词。
-                    // 同理，自动升级开启时，当前歌词缺逐字或翻译、新候选分数明显更高也换主歌词。
+                    // 本地/内嵌歌词让 rank 停在 -1，会把所有在线结果挡在外面：自动升级开启时，
+                    // 只有内容差异 < 10% 且候选格式优先级更高才替换主歌词；纯音乐不会被高差异歌词顶掉。
                     val nextFormat = if (answer.rank == 1) {
                         LyricFormat.fromName(hubFormat) ?: inferLyricFormat(rows)
                     } else inferLyricFormat(rows)
-                    val richer = upgrade.enabled && rows.any { it.hasWords() } && own.none { it.hasWords() }
                     val upgraded = upgrade.enabled && own.isNotEmpty() &&
-                        shouldUpgrade(qualityCandidate(own, inferLyricFormat(own), song.duration), qualityCandidate(rows, nextFormat, song.duration))
-                    if ((richer || upgraded) && own.isNotEmpty()) {
+                        shouldUpgrade(own, rows, inferLyricFormat(own), nextFormat, upgrade.priority)
+                    if (upgraded) {
                         primarySource = if (answer.rank == 1) hubSource.ifEmpty { "online" } else "online"
                         primaryScore = if (answer.rank == 1) hubScore else -1
                         primaryFormat = nextFormat.label
                     }
-                    own = if (answer.rank < rank || richer || upgraded) {
+                    val takeAnswer = answer.rank < rank || upgraded
+                    if (takeAnswer) ownFromLocal = false
+                    own = if (takeAnswer) {
                         val merged = LyricParse.borrow(rows, own, true, true).lines
                         rank = answer.rank
                         merged
@@ -428,7 +425,7 @@ class LyricsRepository(
             } finally { jobs.forEach { it.cancel() }; answers.close() }
         }
         mergeTranslation()
-        publish(persistCloud = own.isNotEmpty())
+        publish(persistCloud = own.isNotEmpty() && !ownFromLocal)
     }
 
     private fun diskCacheFile(songKey: String): File {

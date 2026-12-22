@@ -151,6 +151,10 @@ object LocalLibrary {
     fun uriForMusicId(musicId: Long): String? =
         if (musicId <= 0L) null else indexRef?.pathOf(musicId)
 
+    /** 本地 uri → 内嵌 163key 对应的网易云 songId；只读内存索引，不触发 IO */
+    fun musicIdForUri(uri: String): Long? =
+        if (uri.isBlank()) null else indexRef?.lookup(uri)
+
     /** 标题 + 歌手 + 时长 → 本地 uri */
     fun uriForFingerprint(title: String, artist: String, durationMs: Long): String? =
         indexRef?.findByFingerprint(title, artist, durationMs)
@@ -392,24 +396,11 @@ object LocalPlaybackSource {
     fun localUri(context: Context, song: Song): String? {
         // 云端曲在未解析出播放地址前 uri 就是空串，用它做前置条件会把本地优先整条挡掉
         if (!song.cloud) return null
+        // 预热在应用启动时已后台启动；这里只读内存快照，绝不同步扫库
         LocalLibrary.warmUp(context)
-        if (LocalLibrary.current().isEmpty()) {
-            // 首次点击时预热可能还没跑完：同步读一次磁盘缓存（毫秒级），
-            // 否则断网时索引为空 → 只能走网络 → 播放失败
-            val loaded = runCatching { LocalLibrary.ensure(context) }.getOrNull()
-        }
-        val count = LocalLibrary.current().size
-        if (count == 0) {
-            return null
-        }
+        if (LocalLibrary.current().isEmpty()) return null
         val byId = if (song.netease) LocalLibrary.uriForMusicId(song.id) else null
-        if (byId != null) {
-            return byId
-        }
-        val byFp = LocalLibrary.uriForFingerprint(song.title, song.artist, song.duration)
-        if (byFp != null) {
-        } else {
-        }
-        return byFp
+        if (byId != null) return byId
+        return LocalLibrary.uriForFingerprint(song.title, song.artist, song.duration)
     }
 }

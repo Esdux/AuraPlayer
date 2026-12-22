@@ -48,6 +48,8 @@ class MusicIdIndex private constructor(context: Context) {
     private val byFingerprint = HashMap<String, Entry>()
     private var pendingWrites = 0
     private var dirty = false
+    private val lock = Any()
+    private val saveLock = Any()
 
     @Volatile
     var signature: String = ""
@@ -58,26 +60,19 @@ class MusicIdIndex private constructor(context: Context) {
     }
 
     /** 条目数 */
-    @Synchronized
-    fun size(): Int = entries.size
+    fun size(): Int = synchronized(lock) { entries.size }
 
     /** 路径 → musicId；path 是 content uri 或绝对路径，fileName/size 缺省时只用路径哈希键 */
-    @Synchronized
-    fun lookup(path: String): Long? {
-        val entry = resolve(path) ?: return null
-        return entry.musicId
+    fun lookup(path: String): Long? = synchronized(lock) {
+        resolve(path)?.musicId
     }
 
     /** 路径 + 文件名 + 字节数 → musicId，备用键命中 MediaStore 换 id 的同一文件 */
-    @Synchronized
-    fun lookup(path: String, fileName: String, sizeBytes: Long): Long? {
-        resolve(path)?.let { return it.musicId }
-        val fallback = fallbackKey(fileName, sizeBytes) ?: return null
-        return resolve(fallback)?.musicId
+    fun lookup(path: String, fileName: String, sizeBytes: Long): Long? = synchronized(lock) {
+        resolve(path)?.musicId ?: fallbackKey(fileName, sizeBytes)?.let { resolve(it)?.musicId }
     }
 
     /** 登记一条映射；musicId <= 0 时忽略，避免把未解出 163 key 的文件写成 0 */
-    @Synchronized
     fun put(
         path: String,
         musicId: Long,
@@ -88,87 +83,98 @@ class MusicIdIndex private constructor(context: Context) {
         durationMs: Long = 0L,
     ) {
         if (musicId <= 0L || path.isBlank()) return
-        val primary = pathKey(path)
-        val keys = ArrayList<String>(2).apply {
-            add(primary)
-            fallbackKey(fileName, sizeBytes)?.let(::add)
+        val shouldSave = synchronized(lock) {
+            val primary = pathKey(path)
+            val keys = ArrayList<String>(2).apply {
+                add(primary)
+                fallbackKey(fileName, sizeBytes)?.let(::add)
+            }
+            val entry = Entry(normalizePath(path), musicId, sizeBytes, title, artist, durationMs, keys, System.currentTimeMillis())
+            entries[primary] = entry
+            for (key in keys) if (key != primary) aliases[key] = primary
+            byId[musicId] = entry
+            Fingerprints.key(title, artist, durationMs)?.let { byFingerprint[it] = entry }
+            dirty = true
+            ++pendingWrites >= 64
         }
-        val entry = Entry(normalizePath(path), musicId, sizeBytes, title, artist, durationMs, keys, System.currentTimeMillis())
-        entries[primary] = entry
-        for (key in keys) if (key != primary) aliases[key] = primary
-        byId[musicId] = entry
-        Fingerprints.key(title, artist, durationMs)?.let { byFingerprint[it] = entry }
-        dirty = true
-        if (++pendingWrites >= 64) save()
+        if (shouldSave) save()
     }
 
     /** 清空内存与磁盘索引 */
-    @Synchronized
     fun clear() {
-        entries.clear()
-        aliases.clear()
-        byId.clear()
-        byFingerprint.clear()
-        signature = ""
-        dirty = false
-        pendingWrites = 0
+        synchronized(lock) {
+            entries.clear()
+            aliases.clear()
+            byId.clear()
+            byFingerprint.clear()
+            signature = ""
+            dirty = false
+            pendingWrites = 0
+        }
         runCatching { file.delete() }
     }
 
     /** musicId → 本地播放 uri，未命中为 null */
-    @Synchronized
-    fun pathOf(musicId: Long): String? = byId[musicId]?.path
+    fun pathOf(musicId: Long): String? = synchronized(lock) { byId[musicId]?.path }
 
     /** 标题 + 歌手 + 时长指纹 → 本地播放 uri，秒级 ±3 容差 */
-    @Synchronized
     fun findByFingerprint(title: String, artist: String, durationMs: Long): String? {
-        for (delta in 0L..3L) {
-            for (sign in longArrayOf(1L, -1L)) {
-                val key = Fingerprints.key(title, artist, durationMs + sign * delta * 1000L) ?: continue
-                byFingerprint[key]?.let { return it.path }
+        synchronized(lock) {
+            for (delta in 0L..3L) {
+                for (sign in longArrayOf(1L, -1L)) {
+                    val key = Fingerprints.key(title, artist, durationMs + sign * delta * 1000L) ?: continue
+                    byFingerprint[key]?.let { return it.path }
+                }
             }
         }
         return null
     }
 
-    @Synchronized
     fun setSignature(value: String) {
-        if (signature == value) return
-        signature = value
-        dirty = true
+        synchronized(lock) {
+            if (signature == value) return
+            signature = value
+            dirty = true
+        }
     }
 
     /** 累积写入落盘，扫描结束与进程内批次写入都调用它 */
-    @Synchronized
     fun save() {
-        if (!dirty) return
-        runCatching {
-            val root = JSONObject()
-                .put("version", VERSION)
-                .put("signature", signature)
-                .put("updatedAt", System.currentTimeMillis())
-            val rows = JSONObject()
-            for ((key, entry) in entries) {
-                rows.put(key, JSONObject()
-                    .put("path", entry.path)
-                    .put("musicId", entry.musicId)
-                    .put("size", entry.sizeBytes)
-                    .put("title", entry.title)
-                    .put("artist", entry.artist)
-                    .put("durationMs", entry.durationMs)
-                    .put("keys", JSONArray(entry.keys))
-                    .put("updatedAt", entry.updatedAt))
+        // saveLock 只串行化落盘；JSON 构建与写文件都不持有主查询锁，避免阻塞播放路径
+        synchronized(saveLock) {
+            val snapshot = synchronized(lock) {
+                if (!dirty) return
+                dirty = false
+                pendingWrites = 0
+                signature to entries.entries.map { it.key to it.value }
             }
-            root.put("entries", rows)
-            val temp = File(file.parentFile, file.name + ".tmp")
-            temp.writeText(root.toString())
-            if (!temp.renameTo(file)) {
-                file.delete()
-                temp.renameTo(file)
-            }
-            dirty = false
-            pendingWrites = 0
-        }.onFailure { dirty = true }
+            val ok = runCatching {
+                val root = JSONObject()
+                    .put("version", VERSION)
+                    .put("signature", snapshot.first)
+                    .put("updatedAt", System.currentTimeMillis())
+                val rows = JSONObject()
+                for ((key, entry) in snapshot.second) {
+                    rows.put(key, JSONObject()
+                        .put("path", entry.path)
+                        .put("musicId", entry.musicId)
+                        .put("size", entry.sizeBytes)
+                        .put("title", entry.title)
+                        .put("artist", entry.artist)
+                        .put("durationMs", entry.durationMs)
+                        .put("keys", JSONArray(entry.keys))
+                        .put("updatedAt", entry.updatedAt))
+                }
+                root.put("entries", rows)
+                val temp = File(file.parentFile, file.name + ".tmp")
+                temp.writeText(root.toString())
+                if (!temp.renameTo(file)) {
+                    file.delete()
+                    temp.renameTo(file)
+                }
+            }.isSuccess
+            if (!ok) synchronized(lock) { dirty = true }
+        }
     }
 
     private fun load() {
@@ -220,7 +226,7 @@ class MusicIdIndex private constructor(context: Context) {
         private const val FILE_DIR = "local"
         private const val FILE_NAME = "163key-index.json"
         private const val TAG = "163 key(Don't modify):"
-        private val AES_KEY = "#14ljk_!\\]&0U<('".toByteArray(Charsets.UTF_8)
+        private val AES_KEY = "#14ljk_!\\]&0U<'(".toByteArray(Charsets.UTF_8)
         private val INSTANCE_LOCK = Any()
         @Volatile private var instance: MusicIdIndex? = null
 

@@ -126,6 +126,8 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         lyriconProviderController = btm.m.auraplayer.playback.LyriconProviderController(this)
         hyperIslandLyricsController = btm.m.auraplayer.playback.HyperIslandLyricsController(this, hyperIslandLyrics)
         btm.m.auraplayer.download.MusicDownloads.resume(this)
+        // 启动即在 IO 线程预热本地曲库与 163key 索引，首次点击播放时只读内存快照
+        btm.m.auraplayer.local.LocalLibrary.warmUp(this)
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
             btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(this)
         }

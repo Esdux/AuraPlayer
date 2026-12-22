@@ -40,7 +40,7 @@ internal fun LyricAutoUpgradePreference(state: NowPlayingConfig, store: NowPlayi
         title = tr("player_lyric_auto_upgrade", "自动升级歌词源"),
         summary = tr(
             "player_lyric_auto_upgrade_summary",
-            "当前歌词缺逐字或翻译时，按下面的优先级换用分数更高的源",
+            "当前歌词与更高格式候选的内容差异小于 10% 时，按下面的格式优先级自动升级",
         ),
         checked = state.lyricAutoUpgrade,
     ) { value ->

@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec
 internal object Ncm163Key {
 
     const val COMMENT = "163 key(Don't modify):"
-    private val AES_KEY = "#14ljk_!\\]&0U<('".toByteArray(Charsets.UTF_8)
+    private val AES_KEY = "#14ljk_!\\]&0U<'(".toByteArray(Charsets.UTF_8)
 
     /** 生成 Base64 密文；musicId <= 0 时返回空串（不写注释） */
     fun encode(musicId: Long, title: String, artist: String, album: String): String {

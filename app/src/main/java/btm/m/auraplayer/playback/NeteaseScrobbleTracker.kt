@@ -128,35 +128,40 @@ internal class NeteaseScrobbleTracker(
 
         session.reported = true
         val effectiveTotalSec = totalSec.coerceAtLeast(playedSec)
-        val recordId = app.neteaseListenStore.record(
-            userId = session.userId,
-            songId = session.songId,
-            title = session.title,
-            artist = session.artist,
-            album = session.album,
-            albumId = session.albumId,
-            artistId = session.artistId,
-            artwork = session.artwork,
-            durationSec = effectiveTotalSec,
-            playedSec = playedSec,
-            timestampMs = System.currentTimeMillis(),
-            synced = false,
-        )
-
-        if (app.settings.value.cloudDisabled || !app.settings.value.neteaseScrobbleEnabled || app.cookie.isBlank()) {
-            return
-        }
-
-        val stream = PlaybackStreams.records[session.songId]
-        val bitrateKbps = stream?.bitrate?.let { if (it > 1000) it / 1000 else it }?.takeIf { it > 0 } ?: 320
-        val level = stream?.level?.takeIf { it.isNotBlank() } ?: "exhigh"
-        val effectiveSourceId = when {
-            session.sourceId > 0L -> session.sourceId
-            session.albumId > 0L -> session.albumId
-            else -> session.songId
-        }
-
+        // 上报完全异步：听歌记录落盘与网络请求都不在播放器回调线程执行
         reportScope.launch {
+            val recordId = runCatching {
+                app.neteaseListenStore.record(
+                    userId = session.userId,
+                    songId = session.songId,
+                    title = session.title,
+                    artist = session.artist,
+                    album = session.album,
+                    albumId = session.albumId,
+                    artistId = session.artistId,
+                    artwork = session.artwork,
+                    durationSec = effectiveTotalSec,
+                    playedSec = playedSec,
+                    timestampMs = System.currentTimeMillis(),
+                    synced = false,
+                )
+            }.onFailure { err ->
+                Log.w(TAG, "NetEase listen record failed for song ${session.songId}", err)
+            }.getOrNull()
+
+            if (app.settings.value.cloudDisabled || !app.settings.value.neteaseScrobbleEnabled || app.cookie.isBlank()) {
+                return@launch
+            }
+
+            val stream = PlaybackStreams.records[session.songId]
+            val bitrateKbps = stream?.bitrate?.let { if (it > 1000) it / 1000 else it }?.takeIf { it > 0 } ?: 320
+            val level = stream?.level?.takeIf { it.isNotBlank() } ?: "exhigh"
+            val effectiveSourceId = when {
+                session.sourceId > 0L -> session.sourceId
+                session.albumId > 0L -> session.albumId
+                else -> session.songId
+            }
+
             val ok = runCatching {
                 app.api.scrobble(
                     songId = session.songId,
@@ -172,7 +177,7 @@ internal class NeteaseScrobbleTracker(
             }.onFailure { err ->
                 Log.w(TAG, "NetEase scrobble failed for song ${session.songId}", err)
             }.getOrDefault(false)
-            if (ok) {
+            if (ok && recordId != null) {
                 app.neteaseListenStore.markSynced(recordId)
             }
         }
@@ -200,6 +205,7 @@ internal class NeteaseScrobbleTracker(
     }
 
     private fun parseNeteaseSongId(item: MediaItem?): Long? {
+        item?.mediaMetadata?.extras?.getLong("neteaseSongId")?.takeIf { it > 0L }?.let { return it }
         val uri = item?.localConfiguration?.uri ?: return null
         if (uri.scheme != "aura" || uri.host != "netease") return null
         return uri.lastPathSegment?.toLongOrNull()?.takeIf { it > 0L }

@@ -283,14 +283,59 @@ fun compareCandidates(a: LyricCandidate, b: LyricCandidate, priority: List<Lyric
 fun bestCandidate(candidates: List<LyricCandidate>, priority: List<LyricFormat>): LyricCandidate? =
     candidates.minWithOrNull { a, b -> compareCandidates(a, b, priority) }
 
+/** 自动升级允许的最大歌词内容差异：必须严格小于该值。 */
+const val LYRIC_AUTO_UPGRADE_MAX_DIFFERENCE = 0.10
+
+private val LYRIC_TAG_OR_BRACKET = Regex("<[^>]*>|\\[[^\\]]*\\]|【[^】]*】|\\([^)]*\\)|（[^）]*）")
+
+/** 去掉标签、括号、空白和标点后的小写字符多重集；分行与重复段落不影响内容差异。 */
+fun lyricContentChars(lines: List<LyricLine>): String {
+    val builder = StringBuilder()
+    for (line in lines) {
+        val cleaned = LYRIC_TAG_OR_BRACKET.replace(line.text, "")
+        for (ch in cleaned) {
+            if (ch.isLetterOrDigit()) builder.append(ch.lowercaseChar())
+        }
+    }
+    return builder.toString()
+}
+
+/** 字符多重集差异：0 为内容一致，1 为毫无共同字符；以较长一方为基准，避免新增整段歌词被忽略。 */
+fun lyricContentDifference(current: List<LyricLine>, next: List<LyricLine>): Double {
+    val currentChars = lyricContentChars(current)
+    val nextChars = lyricContentChars(next)
+    if (currentChars.isEmpty() && nextChars.isEmpty()) return 0.0
+    if (currentChars.isEmpty() || nextChars.isEmpty()) return 1.0
+    val remaining = HashMap<Char, Int>(currentChars.length)
+    for (ch in currentChars) remaining[ch] = (remaining[ch] ?: 0) + 1
+    var overlap = 0
+    for (ch in nextChars) {
+        val count = remaining[ch] ?: 0
+        if (count > 0) {
+            overlap++
+            remaining[ch] = count - 1
+        }
+    }
+    val maxLength = maxOf(currentChars.length, nextChars.length)
+    // 直接计算差异字符占比，避免 1.0 - 0.9 在 10% 边界舍入成 0.09999999999999998。
+    return (maxLength - overlap).toDouble() / maxLength.toDouble()
+}
+
 /**
- * 自动升级判据：新候选要比当前至少高 [minGain] 分，或者当前根本没有逐字而新的有。
- * 已有逐字、新的没有时一律不换 —— 换源会把正在扫的字变回整行推进，肉眼可见的倒退。
+ * 自动升级判据：只有内容差异严格小于 10%，并且候选格式在用户格式优先级中高于当前格式时才升级。
+ * 纯音乐或无关平台歌词与当前歌词内容差异很大，不会因为候选带逐字轴或分数更高被换掉。
  */
-fun shouldUpgrade(current: LyricCandidate, next: LyricCandidate, minGain: Int = 10): Boolean {
-    if (next.hasWordByWord && !current.hasWordByWord) return true
-    if (current.hasWordByWord && !next.hasWordByWord) return false
-    return next.score.total - current.score.total >= minGain
+fun shouldUpgrade(
+    current: List<LyricLine>,
+    next: List<LyricLine>,
+    currentFormat: LyricFormat,
+    nextFormat: LyricFormat,
+    formatPriority: List<LyricFormat> = LyricFormat.DEFAULT_PRIORITY,
+    maxContentDifference: Double = LYRIC_AUTO_UPGRADE_MAX_DIFFERENCE,
+): Boolean {
+    if (current.isEmpty() || next.isEmpty()) return false
+    if (LyricFormat.rankIn(formatPriority, nextFormat) >= LyricFormat.rankIn(formatPriority, currentFormat)) return false
+    return lyricContentDifference(current, next) < maxContentDifference
 }
 
 /**

@@ -2,7 +2,10 @@ package btm.m.auraplayer
 
 import android.Manifest
 import android.app.Application
+import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.SystemClock
+import android.view.Display
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.database.ContentObserver
@@ -32,6 +35,7 @@ import btm.m.auraplayer.playback.PLAYBACK_SPEED_RANGE
 import btm.m.auraplayer.playback.SleepTimerEnd
 import btm.m.auraplayer.tags.AudioTagFiles
 import btm.m.auraplayer.tags.LocalAudioTags
+import btm.m.auraplayer.ui.player.applyPlayerHdrCover
 import btm.m.auraplayer.ui.tr
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -39,6 +43,7 @@ import kotlinx.coroutines.flow.*
 import kotlin.coroutines.resume
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.size.Precision
 
 internal const val HEARTBEAT_PLAYBACK_MODE = 3
 internal const val ROAMING_PLAYBACK_MODE = 4
@@ -687,6 +692,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudCreditsSongSeeds = mutableMapOf<Long, Song>()
     private val songCreditsCache = mutableMapOf<Long, SongCreditsData>()
     private val prefetchedArtists = mutableSetOf<Long>()
+    private var neighborCoverPreloadKey: String = ""
     private var lastCurrentKey: String? = null
     private val future = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
     private val listener = object : Player.Listener {
@@ -745,6 +751,51 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             queue = (0 until count).map { songFor(player.getMediaItemAt(it)) }
             queueIndex = player.currentMediaItemIndex
+        }
+        preloadNeighborCovers()
+    }
+
+    private fun hdrCoverPreloadDatabase(): HdrCoverDatabase? {
+        if (!settings.value.hdrCoverArtEnabled || Build.VERSION.SDK_INT < 34) return null
+        if (!app.resources.configuration.isScreenWideColorGamut) return null
+        val display = app.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        if (!display.isHdrSdrRatioAvailable) return null
+        return app.hdrCoverDatabase
+    }
+
+    /** 提前缓存当前曲前后两首封面；请求参数与播放页 AnimatedPlayerArtwork 保持一致以命中同一内存缓存。 */
+    private fun preloadNeighborCovers() {
+        val songs = queue
+        val index = queueIndex
+        if (index !in songs.indices) {
+            neighborCoverPreloadKey = ""
+            return
+        }
+        val neighbors = listOfNotNull(songs.getOrNull(index - 1), songs.getOrNull(index + 1))
+            .filter { it.artwork.isNotBlank() }
+            .distinctBy { it.artwork.trim() }
+        val hdrDatabase = hdrCoverPreloadDatabase()
+        val hdrGeneration = hdrDatabase?.cacheGeneration
+        val signature = buildString {
+            append(songs[index].key)
+            append('|').append(if (hdrDatabase != null) 1 else 0)
+            append('|').append(hdrGeneration ?: 0L)
+            for (song in neighbors) append('|').append(song.artwork.trim())
+        }
+        if (signature == neighborCoverPreloadKey) return
+        neighborCoverPreloadKey = signature
+        if (neighbors.isEmpty()) return
+        val loader = SingletonImageLoader.get(app)
+        for (song in neighbors) {
+            val artwork = song.artwork.trim()
+            val request = ImageRequest.Builder(app)
+                .data(artwork)
+                .size(1600)
+                .precision(Precision.INEXACT)
+            if (hdrDatabase != null && hdrGeneration != null) {
+                request.applyPlayerHdrCover(hdrDatabase, hdrGeneration, song.hdrCoverLabel(), artwork)
+            }
+            loader.enqueue(request.build())
         }
     }
 
@@ -1223,7 +1274,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     ): MediaItem {
         val targetQuality = qualityOverride ?: if (song.isQq) qqQuality else neteaseQuality
         // 本地优先：本地库命中（网易 id 或标题+歌手+时长指纹）时直接播本地文件，mediaId 仍保持 cloud:* 以复用云端歌词与封面
-        val uri = btm.m.auraplayer.local.LocalPlaybackSource.localUri(getApplication<Application>(), song) ?: if (song.cloud) {
+        val localUri = btm.m.auraplayer.local.LocalPlaybackSource.localUri(getApplication<Application>(), song)
+        val uri = localUri ?: if (song.cloud) {
             val base = android.net.Uri.parse(song.uri)
             base.buildUpon().clearQuery().apply {
                 for (name in base.queryParameterNames) {
@@ -1237,6 +1289,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             song.workshopPluginId?.let { WorkshopClient.mediaUri(it, song.uri) } ?: song.uri
         }
+        // 在线网易云曲直接携带 id；本地文件通过 163key 索引反查，匹配到在线曲时同样上报
+        val localMusicId = if (!song.cloud) btm.m.auraplayer.local.LocalLibrary.musicIdForUri(song.uri) ?: 0L else 0L
+        val neteaseSongId = if (song.netease) song.id else localMusicId
         return MediaItem.Builder().setMediaId(song.key).setUri(uri)
         .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
             .setExtras(android.os.Bundle().apply {
@@ -1245,6 +1300,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 putString("artists", encodeSongArtists(song.artists))
                 if (song.workshopPluginId != null) putString("provider", song.provider)
                 if (song.albumRemoteId.isNotEmpty()) putString("albumRemoteId", song.albumRemoteId)
+                if (neteaseSongId > 0L) putLong("neteaseSongId", neteaseSongId)
             })
             .setDurationMs(song.duration).setArtworkUri(song.artwork.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)).build()).build()
     }
