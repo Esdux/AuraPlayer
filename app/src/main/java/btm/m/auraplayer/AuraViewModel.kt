@@ -795,9 +795,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             if (hdrDatabase != null && hdrGeneration != null) {
                 request.applyPlayerHdrCover(hdrDatabase, hdrGeneration, song.hdrCoverLabel(), artwork)
             }
-            loader.enqueue(request.build())
+            val disposable = loader.enqueue(request.build())
             if (BuildConfig.DEBUG) {
                 android.util.Log.d("AuraCoverPreload", "enqueue neighbor=${song.key} artwork=$artwork")
+                viewModelScope.launch {
+                    val result = runCatching { disposable.job.await() }.getOrNull() as? coil3.request.SuccessResult
+                    val key = result?.memoryCacheKey
+                    android.util.Log.d(
+                        "AuraCoverPreload",
+                        "preload done neighbor=${song.key} source=${result?.dataSource} present=${key != null && loader.memoryCache?.get(key) != null} cacheKey=$key artwork=$artwork",
+                    )
+                }
             }
         }
     }

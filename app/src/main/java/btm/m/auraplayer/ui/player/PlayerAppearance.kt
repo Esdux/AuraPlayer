@@ -682,7 +682,10 @@ internal fun AnimatedPlayerArtwork(
             contentScale = ContentScale.Crop,
             onSuccess = { state ->
                 if (btm.m.auraplayer.BuildConfig.DEBUG) {
-                    android.util.Log.d("AuraCoverPreload", "display source=${state.result.dataSource} artwork=$current")
+                    android.util.Log.d(
+                        "AuraCoverPreload",
+                        "display source=${state.result.dataSource} cacheKey=${state.result.memoryCacheKey} data=${state.result.request.data} artwork=$current",
+                    )
                 }
                 btm.m.auraplayer.ui.recordCoverAspectRatio(
                     current,
