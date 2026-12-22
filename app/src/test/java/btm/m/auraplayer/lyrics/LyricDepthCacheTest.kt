@@ -43,14 +43,14 @@ class LyricDepthCacheTest {
         val base = FloatArray(20) { it * 70f }; val heights = FloatArray(20) { 50f }
         val focus = LyricFocus().apply { update(lines, 5500, 4, 5); layout(base, heights, 20f) }
         val transition = LyricTransition().apply { reset(base) }
-        transition.update(focus, base, -1, .6f, 1f, 1f / 60, true)
+        transition.update(focus, base, -1, .6f, 1f, 1f / 60, true, 0.08f)
         val first = FloatArray(20) { transition.alpha(it) }
-        repeat(10) { transition.update(focus, base, -1, .6f, 1f, 1f / 60, false) }
+        repeat(10) { transition.update(focus, base, -1, .6f, 1f, 1f / 60, false, 0.08f) }
         assertArrayEquals(first, FloatArray(20) { transition.alpha(it) }, 0f)
         assertEquals(.6f, first[4], 0f)
         assertEquals(1f, first[5], 0f)
         focus.update(lines, 6500, 4, 6); focus.layout(base, heights, 20f)
-        transition.update(focus, base, -1, .6f, 1f, 1f / 60, false)
+        transition.update(focus, base, -1, .6f, 1f, 1f / 60, false, 0.08f)
         assertTrue(transition.alpha(5) > .6f && transition.alpha(5) < 1f)
     }
 }

@@ -64,7 +64,7 @@ class NowPlayingSettingsTest {
 
     @Test fun everyThemeAnimationAndToggleSurvivesRestart() {
         for (theme in PlayerTheme.entries) for (bg in MaterialPlayerBackground.entries) for (glow in GlowProgressStyle.entries) for (animation in CoverAnimation.entries) for (weather in PlayerWeather.entries) for (coverTheme in CoverTheme.entries) {
-            val config = NowPlayingConfig(theme, -32, weather, animation,
+            val config = NowPlayingConfig(theme = theme, blur = -32, weather = weather, coverAnimation = animation,
                 immersiveCover = true,
                 coverTheme = coverTheme,
                 tiledSwitchDwellSeconds = 3.6f,
