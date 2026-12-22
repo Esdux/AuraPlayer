@@ -48,8 +48,11 @@ class LyricsRepository(
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
     }
+    /** 主歌词来源按歌曲保存；内存缓存命中时一并恢复，避免摘要沿用上一首的来源。 */
+    private val primaryBySong = HashMap<String, PrimaryInfo>()
     private val diskCacheDir by lazy { context.cacheDir.resolve("cloud-lyrics") }
     private data class Answer(val rank: Int, val lines: List<LyricLine>)
+    private data class PrimaryInfo(val source: String, val score: Int, val format: String)
     private data class UpgradeSettings(val enabled: Boolean, val priority: List<LyricFormat>)
 
     /** 每次重建；用户改了开关/顺序立刻生效，读不到时按默认（开启、默认顺序）处理。 */
@@ -74,6 +77,18 @@ class LyricsRepository(
     /** 主歌词的文件格式标签（KRC/QRC/TTML/LRC），摘要里显示「在线 · KRC」。 */
     internal var primaryFormat: String = ""
         private set
+
+    private fun applyPrimary(info: PrimaryInfo) {
+        primarySource = info.source
+        primaryScore = info.score
+        primaryFormat = info.format
+    }
+
+    private fun publishPrimary(songKey: String, source: String, score: Int = -1, format: String = "") {
+        val info = PrimaryInfo(source, score, format)
+        synchronized(cache) { primaryBySong[songKey] = info }
+        applyPrimary(info)
+    }
 
     /** 跨源译文合并开关；每次读设置，用户改了立刻生效，读不到时按默认（开启）处理。 */
     internal fun autoMergeTranslationEnabled(): Boolean = runCatching {
@@ -105,26 +120,36 @@ class LyricsRepository(
     }
 
     fun invalidate(songKey: String) {
-        synchronized(cache) { cache.remove(songKey) }
+        synchronized(cache) {
+            cache.remove(songKey)
+            primaryBySong.remove(songKey)
+        }
         runCatching { diskCacheFile(songKey).delete() }
     }
     fun clear() {
-        synchronized(cache) { cache.clear() }
+        synchronized(cache) {
+            cache.clear()
+            primaryBySong.clear()
+        }
         runCatching { diskCacheDir.listFiles().orEmpty().filter(File::isFile).forEach { it.delete() } }
     }
 
     fun lyrics(song: Song): Flow<List<LyricLine>> = resolveLyrics(song).map { it.select(LyricTranslationSource.LLM) }
 
     fun resolveLyrics(song: Song): Flow<ResolvedLyrics> = flow {
-        synchronized(cache) { cache[song.key] }?.let { emit(it); return@flow }
+        val cached = synchronized(cache) {
+            cache[song.key]?.also { entry ->
+                applyPrimary(primaryBySong[song.key] ?: PrimaryInfo("unknown", -1, ""))
+                entry
+            }
+        }
+        if (cached != null) { emit(cached); return@flow }
         // 手动匹配过的那首：覆盖表里指定的来源与 ID 优先，取不到才落回下面的自动竞速。
         val manual = withContext(Dispatchers.IO) { ManualLyricOverrideStore.of(context).get(song.key) }
         if (manual != null) {
             val manualLines = ManualLyricMatch.linesOf(manual)
             if (manualLines.isNotEmpty()) {
-                primarySource = "manual"
-                primaryScore = -1
-                primaryFormat = ""
+                publishPrimary(song.key, "manual")
                 val resolved = ResolvedLyrics(primaryLines = manualLines)
                 updateResolvedLyrics(song.key, resolved)
                 if (song.cloud) withContext(Dispatchers.IO) { writeDiskLyrics(song.key, manualLines) }
@@ -169,14 +194,13 @@ class LyricsRepository(
         val upgrade = upgradeSettings()
         val wantsUpgrade = upgrade.enabled && own.isNotEmpty() && needsUpgrade(own)
         // 来源标签跟着实际取到的那份走：歌词库 / 本地内嵌 / 云端磁盘缓存 / 本地。
-        primarySource = when {
+        val primarySourceName = when {
             fromLibrary -> "library"
             fromLocal -> "local"
             song.cloud -> "cache"
             else -> "local"
         }
-        primaryScore = -1
-        primaryFormat = ""
+        publishPrimary(song.key, primarySourceName)
         var llmVersion: List<LyricLine>? = null
         var networkVersion: List<LyricLine>? = own.takeIf { lines -> lines.any { !it.translation.isNullOrBlank() } }
 
@@ -277,9 +301,7 @@ class LyricsRepository(
                     hubFormat = pick.format.label
                     hubScore = pick.score.total
                     if (own.isEmpty()) {
-                        primarySource = pick.result.source
-                        primaryScore = pick.score.total
-                        primaryFormat = hubFormat
+                        publishPrimary(song.key, pick.result.source, pick.score.total, hubFormat)
                     }
                     LyricParse.parse(pick.result.text, pick.payload.translation, pick.payload.roma)
                 }.orEmpty()
@@ -338,9 +360,12 @@ class LyricsRepository(
                     val upgraded = upgrade.enabled && own.isNotEmpty() &&
                         shouldUpgrade(own, rows, inferLyricFormat(own), nextFormat, upgrade.priority)
                     if (upgraded) {
-                        primarySource = if (answer.rank == 1) hubSource.ifEmpty { "online" } else "online"
-                        primaryScore = if (answer.rank == 1) hubScore else -1
-                        primaryFormat = nextFormat.label
+                        publishPrimary(
+                            songKey = song.key,
+                            source = if (answer.rank == 1) hubSource.ifEmpty { "online" } else "online",
+                            score = if (answer.rank == 1) hubScore else -1,
+                            format = nextFormat.label,
+                        )
                     }
                     val takeAnswer = answer.rank < rank || upgraded
                     if (takeAnswer) ownFromLocal = false

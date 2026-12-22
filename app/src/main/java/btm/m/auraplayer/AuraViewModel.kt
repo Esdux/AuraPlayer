@@ -796,6 +796,9 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 request.applyPlayerHdrCover(hdrDatabase, hdrGeneration, song.hdrCoverLabel(), artwork)
             }
             loader.enqueue(request.build())
+            if (BuildConfig.DEBUG) {
+                android.util.Log.d("AuraCoverPreload", "enqueue neighbor=${song.key} artwork=$artwork")
+            }
         }
     }
 
