@@ -95,7 +95,7 @@ class PlayProgressTest {
         var enabled = false
         val settled = mutableListOf<Boolean>()
         val progress = PlayProgress<String>(
-            computeThresholdMs = { 0L },
+            computeThresholdMs = { 500L },
             shouldFire = { enabled },
             onSettle = { _, _, fired -> settled += fired },
             nowMs = { now },
