@@ -104,7 +104,8 @@ class OfficialNeteaseClientTest {
                 val headers = String(body, 0, headerEnd, Charsets.ISO_8859_1)
                 val fileName = Regex("filename=\"([^\"]+)\"").find(headers)!!.groupValues[1]
                 val payloadStart = headerEnd + 4
-                firstBytes += body.copyOfRange(payloadStart, payloadStart + 4).map { it.toInt() and 0xff }
+                // Each multipart payload is a complete encrypted NCBL v3 envelope, not a bare zstd frame.
+                firstBytes += body.copyOfRange(payloadStart, payloadStart + 8).map { it.toInt() and 0xff }
                 return MockResponse().setBody("""{"code":200,"data":{"successfiles":["$fileName"]}}""")
             }
         }
@@ -116,7 +117,8 @@ class OfficialNeteaseClientTest {
         assertEquals(200, result.getInt("code"))
         assertEquals(2, paths.size)
         assertTrue(paths.all { it == "/api/clientlog/encrypt/upload?multiupload=true" })
-        assertEquals(listOf(listOf(0x28, 0xB5, 0x2F, 0xFD), listOf(0x28, 0xB5, 0x2F, 0xFD)), firstBytes)
+        val ncblV3Header = listOf(0x4E, 0x43, 0x42, 0x4C, 3, 0, 0, 0)
+        assertEquals(listOf(ncblV3Header, ncblV3Header), firstBytes)
     }
 
     @Test fun ncblScrobbleRejectsUploadWithoutAcknowledgedFilename() = withServer { server, client ->
