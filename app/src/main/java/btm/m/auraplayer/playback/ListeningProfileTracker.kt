@@ -32,6 +32,16 @@ internal class ListeningProfileTracker(
         var recorded: Boolean = false,
     )
 
+    companion object {
+        // Local listening-profile qualification is independent of NetEase scrobble check-in rules.
+        internal fun isQualifiedListen(playedSec: Int, totalSec: Int, completed: Boolean): Boolean {
+            if (playedSec >= 30) return true
+            if (completed && playedSec >= 10) return true
+            if (totalSec in 1..60 && playedSec >= (totalSec / 2).coerceAtLeast(10)) return true
+            return false
+        }
+    }
+
     private var active: ActiveTrack? = null
 
     fun syncInitial(player: Player) {
@@ -108,7 +118,7 @@ internal class ListeningProfileTracker(
         val rawPlayedSec = (session.accumulatedPlayMs / 1000L).toInt()
         val totalSec = (session.durationMs / 1000L).toInt().coerceAtLeast(0)
         val playedSec = if (totalSec > 0) rawPlayedSec.coerceAtMost(totalSec) else rawPlayedSec
-        if (!NeteaseScrobbleTracker.isQualifiedListen(playedSec, totalSec, completed)) return
+        if (!isQualifiedListen(playedSec, totalSec, completed)) return
 
         session.recorded = true
         val effectiveTotalSec = totalSec.coerceAtLeast(playedSec)
