@@ -2,8 +2,10 @@ package btm.m.auraplayer.data
 
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -86,5 +88,45 @@ class OfficialNeteaseClientTest {
         assertTrue(NeteaseApi.hasQualityDetails(result))
         assertEquals("/eapi/song/music/detail/get", server.takeRequest().path)
         assertEquals("/weapi/song/music/detail/get", server.takeRequest().path)
+    }
+
+    @Test fun ncblScrobbleUploadsTwoZstdFramesAndRequiresAcceptedFilename() = withServer { server, client ->
+        val paths = mutableListOf<String>()
+        val firstBytes = mutableListOf<List<Int>>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                paths += request.path.orEmpty()
+                val body = request.body.readByteArray()
+                val headerEnd = (0..body.size - 4).firstOrNull { index ->
+                    body[index] == 13.toByte() && body[index + 1] == 10.toByte() &&
+                        body[index + 2] == 13.toByte() && body[index + 3] == 10.toByte()
+                } ?: error("missing multipart headers")
+                val headers = String(body, 0, headerEnd, Charsets.ISO_8859_1)
+                val fileName = Regex("filename=\"([^\"]+)\"").find(headers)!!.groupValues[1]
+                val payloadStart = headerEnd + 4
+                firstBytes += body.copyOfRange(payloadStart, payloadStart + 4).map { it.toInt() and 0xff }
+                return MockResponse().setBody("""{"code":200,"data":{"successfiles":["$fileName"]}}""")
+            }
+        }
+        val result = client.request(
+            "scrobble/v1",
+            mapOf("id" to "42", "time" to "128", "total" to "256", "sourceid" to "7", "source" to "list"),
+            true,
+        )
+        assertEquals(200, result.getInt("code"))
+        assertEquals(2, paths.size)
+        assertTrue(paths.all { it == "/api/clientlog/encrypt/upload?multiupload=true" })
+        assertEquals(listOf(listOf(0x28, 0xB5, 0x2F, 0xFD), listOf(0x28, 0xB5, 0x2F, 0xFD)), firstBytes)
+    }
+
+    @Test fun ncblScrobbleRejectsUploadWithoutAcknowledgedFilename() = withServer { server, client ->
+        server.enqueue(MockResponse().setBody("""{"code":200,"data":{"successfiles":["other-file"]}}"""))
+        try {
+            client.request("scrobble/v1", mapOf("id" to "42", "time" to "128", "total" to "256"), true)
+            fail("Expected rejected NCBL upload")
+        } catch (expected: CloudApiException) {
+            assertEquals("NCBL_PLV_FAILED", expected.message)
+        }
+        assertEquals(1, server.requestCount)
     }
 }

@@ -10,12 +10,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
- * Tracks actual listening time of NetEase tracks inside [PlaybackService], persists local
- * Aura Player listening records for the combined listening report, and submits official
- * NetEase scrobble telemetry (NCBL v3 / weblog) so plays count toward official history and
- * annual reports.
+ * Tracks actual listening time inside [PlaybackService], persists Aura Player's local
+ * listening records, and settles completed NetEase rounds through NCBL or the legacy
+ * weblog transport (SPlayer-Next PR #43 / #288).
  */
 internal class NeteaseScrobbleTracker(
     private val app: AuraApplication,
@@ -31,104 +31,130 @@ internal class NeteaseScrobbleTracker(
         val artwork: String,
         var durationMs: Long,
         val userId: Long,
-        var accumulatedPlayMs: Long = 0L,
-        var playingSinceElapsedMs: Long = 0L,
-        var reported: Boolean = false,
     )
 
     companion object {
         private const val TAG = "NeteaseScrobble"
 
-        internal fun isQualifiedListen(playedSec: Int, totalSec: Int, completed: Boolean): Boolean {
-            if (playedSec >= 30) return true
-            if (completed && playedSec >= 10) return true
-            if (totalSec in 1..60 && playedSec >= (totalSec / 2).coerceAtLeast(10)) return true
-            return false
+        /** NetEase check-in threshold from SPlayer-Next: min(duration / 2, 240s). */
+        internal fun neteaseCheckinThresholdMs(durationSec: Int): Long =
+            if (durationSec > 0) minOf(durationSec * 500L, 240_000L) else Long.MAX_VALUE
+
+        internal fun durationSec(durationMs: Long): Int =
+            if (durationMs > 0L) (durationMs / 1000.0).roundToInt() else 0
+
+        /** A settled round reports its final listening time, rounded and capped at duration. */
+        internal fun settledPlayedSec(playedMs: Long, durationSec: Int): Int {
+            val rounded = (playedMs.coerceAtLeast(0L) / 1000.0).roundToInt().coerceAtLeast(1)
+            return if (durationSec > 0) rounded.coerceAtMost(durationSec) else rounded
         }
     }
 
     private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var active: ActiveTrack? = null
+    private var lastPositionMs: Long = 0L
+
+    private val progress = PlayProgress<ActiveTrack>(
+        computeThresholdMs = ::neteaseCheckinThresholdMs,
+        shouldFire = {
+            val settings = app.settings.value
+            !settings.cloudDisabled && settings.neteaseScrobbleEnabled
+        },
+        onSettle = { track, playedMs, fired ->
+            if (fired) submitSettledRound(track, playedMs)
+        },
+        nowMs = { SystemClock.elapsedRealtime() },
+    )
 
     fun syncInitial(player: Player) {
-        active = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        progress.reset()
+        lastPositionMs = 0L
+        val next = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        active = next
+        progress.load(durationSec(next?.durationMs ?: 0L), next, player.isPlaying)
     }
 
+    /** Called for an automatic queue transition, including repeat-one of the same song. */
     fun onAutoTransition(player: Player) {
-        flushCurrent(completed = true)
-        active = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        replaceTrack(player)
     }
 
     fun onMediaItemTransition(player: Player) {
         val nextId = parseNeteaseSongId(player.currentMediaItem)
         val current = active
-        if (current != null && current.songId == nextId && !current.reported) {
+        if (current != null && current.songId == nextId) {
+            // The automatic transition was already handled above; do not open a second round.
             updatePlayingState(player)
             return
         }
-        flushCurrent(completed = false)
-        active = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        replaceTrack(player)
     }
 
     fun onPlaybackStateChanged(player: Player) {
         if (player.playbackState == Player.STATE_ENDED) {
-            flushCurrent(completed = true)
+            progress.end()
+            active = null
+            lastPositionMs = 0L
         } else {
             updatePlayingState(player)
         }
     }
 
     fun onTick(player: Player) {
-        val current = active
         val itemId = parseNeteaseSongId(player.currentMediaItem)
-        if (current == null && itemId != null) {
-            active = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        val current = active
+        if (current == null) {
+            if (itemId != null) replaceTrack(player)
             return
         }
-        if (current != null && current.songId != itemId) {
-            flushCurrent(completed = false)
-            active = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        if (current.songId != itemId) {
+            replaceTrack(player)
             return
         }
         updatePlayingState(player)
+        val position = player.currentPosition.coerceAtLeast(0L)
+        if (progress.hasFired()) {
+            val limit = progress.thresholdMs()
+            val returnedBeforeThreshold = lastPositionMs >= limit && position < limit
+            val jumpedBack = position + 1000L < lastPositionMs
+            if (position < limit && (returnedBeforeThreshold || jumpedBack)) {
+                // Replaying the same song settles the completed round, then starts a new one.
+                progress.flush()
+                progress.rearm()
+            }
+        }
+        lastPositionMs = position
+        progress.tick()
     }
 
+    /** Best-effort exit settlement; the network request is owned by the IO scope. */
     fun flushOnStop() {
-        flushCurrent(completed = false)
+        progress.flush()
+    }
+
+    private fun replaceTrack(player: Player) {
+        val next = extractTrack(player.currentMediaItem, player.duration, player.isPlaying)
+        active = next
+        lastPositionMs = 0L
+        // load() settles the previous round with its final accumulated listening time.
+        progress.load(durationSec(next?.durationMs ?: 0L), next, player.isPlaying)
     }
 
     private fun updatePlayingState(player: Player) {
         val session = active ?: return
         if (player.duration > 0L && session.durationMs <= 0L) {
             session.durationMs = player.duration
+            progress.updateDuration(durationSec(session.durationMs))
         }
-        val now = SystemClock.elapsedRealtime()
-        if (player.isPlaying) {
-            if (session.playingSinceElapsedMs == 0L) {
-                session.playingSinceElapsedMs = now
-            }
-        } else if (session.playingSinceElapsedMs > 0L) {
-            session.accumulatedPlayMs += (now - session.playingSinceElapsedMs).coerceAtLeast(0L)
-            session.playingSinceElapsedMs = 0L
-        }
+        progress.setPlaying(player.isPlaying)
     }
 
-    private fun flushCurrent(completed: Boolean) {
-        val session = active ?: return
-        if (session.reported) return
-        val now = SystemClock.elapsedRealtime()
-        if (session.playingSinceElapsedMs > 0L) {
-            session.accumulatedPlayMs += (now - session.playingSinceElapsedMs).coerceAtLeast(0L)
-            session.playingSinceElapsedMs = 0L
-        }
-        val rawPlayedSec = (session.accumulatedPlayMs / 1000L).toInt()
-        val totalSec = (session.durationMs / 1000L).toInt().coerceAtLeast(0)
-        val playedSec = if (totalSec > 0) rawPlayedSec.coerceAtMost(totalSec) else rawPlayedSec
-        if (!isQualifiedListen(playedSec, totalSec, completed)) return
-
-        session.reported = true
+    private fun submitSettledRound(session: ActiveTrack, playedMs: Long) {
+        val totalSec = durationSec(session.durationMs)
+        val playedSec = settledPlayedSec(playedMs, totalSec)
         val effectiveTotalSec = totalSec.coerceAtLeast(playedSec)
-        // 上报完全异步：听歌记录落盘与网络请求都不在播放器回调线程执行
+        val timestampMs = System.currentTimeMillis()
+        // Persistence and network upload stay off the player callback thread.
         reportScope.launch {
             val recordId = runCatching {
                 app.neteaseListenStore.record(
@@ -142,14 +168,15 @@ internal class NeteaseScrobbleTracker(
                     artwork = session.artwork,
                     durationSec = effectiveTotalSec,
                     playedSec = playedSec,
-                    timestampMs = System.currentTimeMillis(),
+                    timestampMs = timestampMs,
                     synced = false,
                 )
             }.onFailure { err ->
                 Log.w(TAG, "NetEase listen record failed for song ${session.songId}", err)
             }.getOrNull()
 
-            if (app.settings.value.cloudDisabled || !app.settings.value.neteaseScrobbleEnabled || app.cookie.isBlank()) {
+            val settings = app.settings.value
+            if (settings.cloudDisabled || !settings.neteaseScrobbleEnabled || app.cookie.isBlank()) {
                 return@launch
             }
 
@@ -172,7 +199,7 @@ internal class NeteaseScrobbleTracker(
                     artist = session.artist,
                     bitrateKbps = bitrateKbps,
                     level = level,
-                    completed = completed,
+                    mode = settings.neteaseScrobbleMode,
                 )
             }.onFailure { err ->
                 Log.w(TAG, "NetEase scrobble failed for song ${session.songId}", err)
@@ -200,7 +227,6 @@ internal class NeteaseScrobbleTracker(
             artwork = md.artworkUri?.toString().orEmpty(),
             durationMs = durationMs,
             userId = userId,
-            playingSinceElapsedMs = if (isPlaying) SystemClock.elapsedRealtime() else 0L,
         )
     }
 

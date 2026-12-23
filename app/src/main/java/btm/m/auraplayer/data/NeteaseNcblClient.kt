@@ -15,7 +15,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
 import java.util.UUID
-import java.util.zip.GZIPOutputStream
 
 internal object NeteaseNcblClient {
     private const val UPLOAD_URL = "https://clientlog3.music.163.com/api/clientlog/encrypt/upload?multiupload=true"
@@ -23,6 +22,7 @@ internal object NeteaseNcblClient {
     private const val HEADER_FIXED_LEN = 70
     private const val META_BLOCK_TYPE = 0x4343
     private const val DEFAULT_MAX_FRAME = 0x8000
+    private const val ZSTD_RAW_BLOCK_MAX = 128 * 1024
     private const val FIELD_SEP = "\u0001"
 
     private val SIGMA = intArrayOf(0x61707865, 0x3320646e, 0x79622d32, 0x6b206574)
@@ -40,7 +40,6 @@ internal object NeteaseNcblClient {
         sourceName: String = "list",
         bitrateKbps: Int = 320,
         level: String = "exhigh",
-        endReason: String = "playend",
         uploadOrigin: String = "https://clientlog3.music.163.com",
     ): JSONObject {
         val cookies = parseCookies(rawCookie)
@@ -83,7 +82,6 @@ internal object NeteaseNcblClient {
             totalSec = safeTotal,
             bitrateKbps = bitrateKbps.coerceAtLeast(128),
             level = level.ifBlank { "exhigh" },
-            endReason = endReason.ifBlank { "playend" },
             appVersion = appVersion,
             appVersionCode = appVersionCode,
             channel = channel,
@@ -130,7 +128,7 @@ internal object NeteaseNcblClient {
         }.array()
         val headerLen = HEADER_FIXED_LEN + metaBlock.size
 
-        val compressed = gzip(bodyBytes)
+        val compressed = zstdFrame(bodyBytes)
         val trailingOut = ByteArrayOutputStream()
         var seq = baseSeq
         var offset = 0
@@ -233,9 +231,41 @@ internal object NeteaseNcblClient {
             ((bytes[offset + 2].toInt() and 0xff) shl 16) or
             ((bytes[offset + 3].toInt() and 0xff) shl 24)
 
-    private fun gzip(bytes: ByteArray): ByteArray {
-        val out = ByteArrayOutputStream()
-        GZIPOutputStream(out).use { it.write(bytes) }
+    /**
+     * NCBL v3 frames carry no compression flag and the receiver always decodes zstd.
+     * A standard zstd frame may contain raw blocks, so emit those directly without a
+     * native dependency. The frame content size and last-block flag are required.
+     */
+    internal fun zstdFrame(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(bytes.size + 13)
+        out.write(0x28)
+        out.write(0xB5)
+        out.write(0x2F)
+        out.write(0xFD)
+        // FCS_Field_Size=4 bytes (10b), Single_Segment=1 (bit 5), no checksum/dictionary.
+        out.write(0xA0)
+        val size = bytes.size
+        out.write(size and 0xff)
+        out.write(size ushr 8 and 0xff)
+        out.write(size ushr 16 and 0xff)
+        out.write(size ushr 24 and 0xff)
+        if (size == 0) {
+            out.write(1); out.write(0); out.write(0)
+            return out.toByteArray()
+        }
+        var offset = 0
+        while (offset < size) {
+            val length = minOf(ZSTD_RAW_BLOCK_MAX, size - offset)
+            val last = offset + length >= size
+            // 3-byte little-endian block header: bit 0 last-block, bits 1..2 raw type (0),
+            // bits 3..23 block size.
+            val header = (length shl 3) or (if (last) 1 else 0)
+            out.write(header and 0xff)
+            out.write(header ushr 8 and 0xff)
+            out.write(header ushr 16 and 0xff)
+            out.write(bytes, offset, length)
+            offset += length
+        }
         return out.toByteArray()
     }
 
@@ -401,7 +431,6 @@ internal object NeteaseNcblClient {
         totalSec: Int,
         bitrateKbps: Int,
         level: String,
-        endReason: String,
         appVersion: String,
         appVersionCode: String,
         channel: String,
@@ -446,7 +475,7 @@ internal object NeteaseNcblClient {
             .put("rightSource", 0)
             .put("sourceId", sourceId)
             .put("sourcetype", "track")
-            .put("end", endReason)
+            .put("end", "interrupt")
             .put("libra_abt", "")
             .put("channel", channel)
             .put("curStartChannel", "")

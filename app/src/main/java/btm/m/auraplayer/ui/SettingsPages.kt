@@ -39,6 +39,7 @@ import btm.m.auraplayer.data.CloudAccount
 import btm.m.auraplayer.data.HomeBannerTarget
 import btm.m.auraplayer.data.LibraryFilter
 import btm.m.auraplayer.data.NAVIGATION_OFFSET_DP_RANGE
+import btm.m.auraplayer.data.NeteaseScrobbleMode
 import btm.m.auraplayer.data.SettingsIconFamily
 import btm.m.auraplayer.data.SettingsIconStyle
 import btm.m.auraplayer.data.WorkshopCategory
@@ -1195,6 +1196,19 @@ private fun LazyListScope.neteaseCloudItems(
                 checked = model.settings.value.neteaseScrobbleEnabled,
                 onCheckedChange = { enabled -> model.updateSettings { it.copy(neteaseScrobbleEnabled = enabled) } },
             )
+            val scrobbleModes = listOf(NeteaseScrobbleMode.NCBL, NeteaseScrobbleMode.LEGACY)
+            GlassDropdownPreference(
+                title = tr("netease_scrobble_mode", "上报方式"),
+                items = listOf(
+                    tr("netease_scrobble_mode_ncbl", "NCBL 加密接口（推荐）"),
+                    tr("netease_scrobble_mode_legacy", "原版日志接口"),
+                ),
+                selectedIndex = scrobbleModes.indexOf(model.settings.value.neteaseScrobbleMode).coerceAtLeast(0),
+                enabled = model.settings.value.neteaseScrobbleEnabled,
+                backdrop = LocalToolbarBackdrop.current,
+            ) { index ->
+                model.updateSettings { it.copy(neteaseScrobbleMode = scrobbleModes[index]) }
+            }
             SwitchPreference(
                 title = tr("show_vip_badge", "显示 VIP 歌曲标识"),
                 checked = model.settings.value.neteaseShowVipBadge,

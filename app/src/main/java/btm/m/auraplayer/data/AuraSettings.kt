@@ -442,6 +442,7 @@ data class Appearance(
     val cloudDisabled: Boolean = false,
     val heartbeatEnabled: Boolean = true,
     val neteaseScrobbleEnabled: Boolean = true,
+    val neteaseScrobbleMode: NeteaseScrobbleMode = NeteaseScrobbleMode.NCBL,
     val neteaseShowVipBadge: Boolean = false,
     val neteaseShowCloudUpload: Boolean = false,
     val qqShowVipBadge: Boolean = false,
@@ -648,6 +649,7 @@ class AuraSettings(context: Context) {
             cloudDisabled = prefs.getBoolean("cloudDisabled", false),
             heartbeatEnabled = prefs.getBoolean("heartbeatEnabled", true),
             neteaseScrobbleEnabled = prefs.getBoolean("neteaseScrobbleEnabled", true),
+            neteaseScrobbleMode = NeteaseScrobbleMode.fromStored(prefs.getString("neteaseScrobbleMode", null)),
             neteaseShowVipBadge = prefs.getBoolean("neteaseShowVipBadge", false),
             neteaseShowCloudUpload = !prefs.getBoolean("cloudDisabled", false) &&
                 prefs.getBoolean("neteaseShowCloudUpload", false),
@@ -746,6 +748,7 @@ class AuraSettings(context: Context) {
             .putString("cloudSource", v.cloudSource).putString("cloudSearchSource", v.cloudSearchSource)
             .putBoolean("cloudDisabled", v.cloudDisabled).putBoolean("heartbeatEnabled", v.heartbeatEnabled)
             .putBoolean("neteaseScrobbleEnabled", v.neteaseScrobbleEnabled)
+            .putString("neteaseScrobbleMode", v.neteaseScrobbleMode.storedValue)
             .putBoolean("neteaseShowVipBadge", v.neteaseShowVipBadge)
             .putBoolean("neteaseShowCloudUpload", v.neteaseShowCloudUpload)
             .putBoolean("qqShowVipBadge", v.qqShowVipBadge)

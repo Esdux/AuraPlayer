@@ -893,6 +893,11 @@ class NeteaseApi(
         }
     }
 
+    /**
+     * Submits one settled listening round. NCBL and the legacy weblog transport are
+     * deliberate alternatives from SPlayer-Next PR #43; a rejected upload is a failure
+     * and is never hidden behind a fallback to the other transport.
+     */
     suspend fun scrobble(
         songId: Long,
         sourceId: Long,
@@ -902,54 +907,42 @@ class NeteaseApi(
         artist: String = "",
         bitrateKbps: Int = 320,
         level: String = "exhigh",
-        completed: Boolean = true,
+        mode: NeteaseScrobbleMode = NeteaseScrobbleMode.NCBL,
     ): Boolean = withContext(Dispatchers.IO) {
         if (songId <= 0L || cookie().isBlank()) return@withContext false
         val safePlayed = playedSec.coerceAtLeast(1)
         val safeTotal = totalSec.coerceAtLeast(safePlayed)
         val effectiveSourceId = if (sourceId > 0L) sourceId.toString() else songId.toString()
-        val endReason = if (completed) "playend" else "interrupt"
-        val v1Params = buildMap {
-            put("id", songId.toString())
-            put("time", safePlayed.toString())
-            put("total", safeTotal.toString())
-            put("sourceid", effectiveSourceId)
-            put("source", "list")
-            put("bitrate", bitrateKbps.coerceAtLeast(128).toString())
-            put("level", level.ifBlank { "exhigh" })
-            put("end", endReason)
-            if (title.isNotBlank()) put("name", title)
-            if (artist.isNotBlank()) put("artist", artist)
-        }
-        val v1Ok = runCatching {
-            requestBlocking("scrobble/v1", v1Params, authenticated = true)
-            true
-        }.getOrDefault(false)
-        if (v1Ok) {
-            // In official mode, also notify startplay so /record/recent/song updates immediately
-            // without double-counting play/duration metrics.
-            if (endpoint().isBlank()) {
-                runCatching {
-                    requestBlocking(
-                        "scrobble/start",
-                        mapOf("id" to songId.toString(), "sourceid" to effectiveSourceId),
-                        authenticated = true,
-                    )
-                }
-            }
-            return@withContext true
-        }
         runCatching {
-            requestBlocking(
-                "scrobble",
-                mapOf(
-                    "id" to songId.toString(),
-                    "sourceid" to effectiveSourceId,
-                    "time" to safePlayed.toString(),
-                    "end" to endReason,
-                ),
-                authenticated = true,
-            )
+            if (mode == NeteaseScrobbleMode.NCBL) {
+                requestBlocking(
+                    "scrobble/v1",
+                    buildMap {
+                        put("id", songId.toString())
+                        put("time", safePlayed.toString())
+                        put("total", safeTotal.toString())
+                        put("sourceid", effectiveSourceId)
+                        put("source", "list")
+                        put("bitrate", bitrateKbps.coerceAtLeast(128).toString())
+                        put("level", level.ifBlank { "exhigh" })
+                        put("end", "interrupt")
+                        if (title.isNotBlank()) put("name", title)
+                        if (artist.isNotBlank()) put("artist", artist)
+                    },
+                    authenticated = true,
+                )
+            } else {
+                requestBlocking(
+                    "scrobble",
+                    mapOf(
+                        "id" to songId.toString(),
+                        "sourceid" to effectiveSourceId,
+                        "time" to safePlayed.toString(),
+                        "end" to "playend",
+                    ),
+                    authenticated = true,
+                )
+            }
             true
         }.getOrDefault(false)
     }

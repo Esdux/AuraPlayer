@@ -191,7 +191,6 @@ internal class OfficialNeteaseClient(
                 sourceName = value("source", "list"),
                 bitrateKbps = value("bitrate", "320").toIntOrNull() ?: 320,
                 level = value("level", "exhigh"),
-                endReason = value("end", "playend"),
                 uploadOrigin = clientlog3Origin,
             )
             "listen/data/today/song" -> call("/api/content/activity/listen/data/today/song/play/rank", JSONObject(), authenticated, eapi = true)

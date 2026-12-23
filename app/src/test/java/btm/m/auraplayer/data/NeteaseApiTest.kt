@@ -119,5 +119,30 @@ class NeteaseApiTest {
         assertEquals("standard", actual.level)
         assertEquals(128000, actual.bitrate)
     }
+    @Test fun scrobbleModeSelectsOnlyItsTransportAndDoesNotFallback() = runBlocking {
+        reply("""{"code":200,"data":"ok"}""")
+        assertTrue(api.scrobble(42, 7, 128, 256, "Song", "Artist", mode = NeteaseScrobbleMode.NCBL))
+        val ncbl = server.takeRequest()
+        assertEquals("/api/scrobble/v1", ncbl.path)
+        val form = ncbl.body.readUtf8()
+        assertTrue(form.contains("id=42"))
+        assertTrue(form.contains("time=128"))
+        assertTrue(form.contains("total=256"))
+        assertTrue(form.contains("sourceid=7"))
+
+        reply("""{"code":502,"message":"rejected"}""")
+        assertFalse(api.scrobble(42, 7, 256, 256, "Song", "Artist", mode = NeteaseScrobbleMode.NCBL))
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/scrobble/v1", server.takeRequest().path)
+
+        reply("""{"code":200,"data":"success"}""")
+        assertTrue(api.scrobble(42, 7, 256, 256, "Song", "Artist", mode = NeteaseScrobbleMode.LEGACY))
+        val legacy = server.takeRequest()
+        assertEquals("/api/scrobble", legacy.path)
+        val legacyForm = legacy.body.readUtf8()
+        assertTrue(legacyForm.contains("time=256"))
+        assertTrue(legacyForm.contains("end=playend"))
+        assertTrue(legacyForm.contains("sourceid=7"))
+    }
 
 }
