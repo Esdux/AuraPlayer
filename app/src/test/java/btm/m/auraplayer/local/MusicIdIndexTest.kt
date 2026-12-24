@@ -110,6 +110,14 @@ class MusicIdIndexTest {
     }
 
     @Test
+    fun skipsTruncatedTagAndUsesLaterValidTag() {
+        val tag = "163 key(Don't modify):"
+        val truncated = concat(tag.toByteArray(Charsets.ISO_8859_1), "cEgtqH".toByteArray(Charsets.ISO_8859_1), byteArrayOf(0))
+        val valid = concat(tag.toByteArray(Charsets.UTF_16LE), token(777888L).toByteArray(Charsets.UTF_16LE), byteArrayOf(0, 0))
+        assertEquals(777888L, read(concat(truncated, ByteArray(120) { 0x66 }, valid)))
+    }
+
+    @Test
     fun returnsNullWithoutTag() {
         assertNull(read(ByteArray(1024 * 1024) { 0x55 }))
     }

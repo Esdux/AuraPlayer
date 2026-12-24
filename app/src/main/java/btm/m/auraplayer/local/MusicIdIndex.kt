@@ -288,8 +288,7 @@ class MusicIdIndex private constructor(context: Context) {
                         if (declared > 0) limit = minOf(10L + declared + 10L, MAX_SCAN_BYTES)
                     }
                 }
-                val hit = findTag(data)
-                if (hit != null) {
+                for (hit in findTags(data)) {
                     decodeToken(data, hit)?.let { return it }
                 }
                 carry = if (data.size > CARRY_SIZE) {
@@ -303,16 +302,27 @@ class MusicIdIndex private constructor(context: Context) {
 
         private data class TagHit(val offset: Int, val tagLength: Int, val step: Int, val littleEndian: Boolean)
 
-        private fun findTag(data: ByteArray): TagHit? {
-            val ascii = findBytes(data, TAG_ASCII)?.let { TagHit(it, TAG_ASCII.size, 1, false) }
-            val le = findBytes(data, TAG_UTF16_LE)?.let { TagHit(it, TAG_UTF16_LE.size, 2, true) }
-            val be = findBytes(data, TAG_UTF16_BE)?.let { TagHit(it, TAG_UTF16_BE.size, 2, false) }
-            return listOfNotNull(ascii, le, be).minByOrNull { it.offset }
+        private fun findTags(data: ByteArray): List<TagHit> {
+            val hits = ArrayList<TagHit>()
+            addHits(hits, data, TAG_ASCII, 1, false)
+            addHits(hits, data, TAG_UTF16_LE, 2, true)
+            addHits(hits, data, TAG_UTF16_BE, 2, false)
+            hits.sortBy { it.offset }
+            return hits
         }
 
-        private fun findBytes(data: ByteArray, pattern: ByteArray): Int? {
+        private fun addHits(hits: MutableList<TagHit>, data: ByteArray, pattern: ByteArray, step: Int, littleEndian: Boolean) {
+            var from = 0
+            while (true) {
+                val at = findBytes(data, pattern, from) ?: break
+                hits.add(TagHit(at, pattern.size, step, littleEndian))
+                from = at + 1
+            }
+        }
+
+        private fun findBytes(data: ByteArray, pattern: ByteArray, fromIndex: Int = 0): Int? {
             if (pattern.isEmpty() || data.size < pattern.size) return null
-            var i = 0
+            var i = fromIndex.coerceAtLeast(0)
             while (i <= data.size - pattern.size) {
                 if (data[i] == pattern[0]) {
                     var j = 1
