@@ -290,8 +290,7 @@ class MusicIdIndex private constructor(context: Context) {
                 }
                 val hit = findTag(data)
                 if (hit != null) {
-                    val token = extractToken(data, hit)
-                    if (token != null) decodeMusicId(token)?.let { return it }
+                    decodeToken(data, hit)?.let { return it }
                 }
                 carry = if (data.size > CARRY_SIZE) {
                     data.copyOfRange(data.size - CARRY_SIZE, data.size)
@@ -325,7 +324,7 @@ class MusicIdIndex private constructor(context: Context) {
             return null
         }
 
-        private fun extractToken(data: ByteArray, hit: TagHit): String? {
+        private fun decodeToken(data: ByteArray, hit: TagHit): Long? {
             var pos = hit.offset + hit.tagLength
             val token = StringBuilder()
             var completed = false
@@ -339,6 +338,7 @@ class MusicIdIndex private constructor(context: Context) {
                             token.append('=')
                             pos++
                         }
+                        decodeMusicId(token.toString())?.let { return it }
                         completed = true
                         break
                     }
@@ -348,27 +348,24 @@ class MusicIdIndex private constructor(context: Context) {
                     }
                     token.append(c.toChar())
                     pos++
+                    if (token.length >= 64 && token.length % 4 == 0) {
+                        decodeMusicId(token.toString())?.let { return it }
+                    }
                 }
                 if (!completed && pos >= data.size) return null
             } else {
                 while (pos + 1 < data.size) {
-                    val b0 = data[pos].toInt() and 0xFF
-                    val b1 = data[pos + 1].toInt() and 0xFF
-                    val c = if (hit.littleEndian) b0 or (b1 shl 8) else (b0 shl 8) or b1
+                    val c = readChar(data, pos, hit.littleEndian)
                     if (c == '='.code) {
                         token.append('=')
                         pos += 2
                         if (pos + 1 < data.size) {
-                            val c2 = if (hit.littleEndian) {
-                                (data[pos].toInt() and 0xFF) or ((data[pos + 1].toInt() and 0xFF) shl 8)
-                            } else {
-                                ((data[pos].toInt() and 0xFF) shl 8) or (data[pos + 1].toInt() and 0xFF)
-                            }
-                            if (c2 == '='.code) {
+                            if (readChar(data, pos, hit.littleEndian) == '='.code) {
                                 token.append('=')
                                 pos += 2
                             }
                         }
+                        decodeMusicId(token.toString())?.let { return it }
                         completed = true
                         break
                     }
@@ -378,10 +375,19 @@ class MusicIdIndex private constructor(context: Context) {
                     }
                     token.append(c.toChar())
                     pos += 2
+                    if (token.length >= 64 && token.length % 4 == 0) {
+                        decodeMusicId(token.toString())?.let { return it }
+                    }
                 }
                 if (!completed && pos + 1 >= data.size) return null
             }
-            return token.toString().takeIf { it.isNotEmpty() }
+            return null
+        }
+
+        private fun readChar(data: ByteArray, pos: Int, littleEndian: Boolean): Int {
+            val b0 = data[pos].toInt() and 0xFF
+            val b1 = data[pos + 1].toInt() and 0xFF
+            return if (littleEndian) b0 or (b1 shl 8) else (b0 shl 8) or b1
         }
 
         private fun isBase64(c: Int): Boolean =

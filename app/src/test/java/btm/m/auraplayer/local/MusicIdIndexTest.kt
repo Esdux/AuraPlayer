@@ -3,6 +3,7 @@ package btm.m.auraplayer.local
 import btm.m.auraplayer.download.Ncm163Key
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.util.Base64
@@ -12,8 +13,8 @@ import javax.crypto.spec.SecretKeySpec
 class MusicIdIndexTest {
     private val aesKey = "#14ljk_!\\]&0U<'(".toByteArray(Charsets.UTF_8)
 
-    private fun token(musicId: Long, prefix: String = "music:"): String {
-        val json = prefix + "{\"musicId\":" + musicId + ",\"musicName\":\"test\"}"
+    private fun token(musicId: Long, prefix: String = "music:", name: String = "test"): String {
+        val json = prefix + "{\"musicId\":" + musicId + ",\"musicName\":\"" + name + "\"}"
         val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"))
         return Base64.getEncoder().encodeToString(cipher.doFinal(json.toByteArray(Charsets.UTF_8)))
@@ -82,6 +83,15 @@ class MusicIdIndexTest {
         val tag = "163 key(Don't modify):"
         val bytes = concat(tag.toByteArray(Charsets.ISO_8859_1), generated.toByteArray(Charsets.ISO_8859_1), byteArrayOf(0))
         assertEquals(555666L, read(bytes))
+    }
+
+    @Test
+    fun stopsAtPaddingBeforeNextFrameName() {
+        val tag = "163 key(Don't modify):"
+        val padded = token(424244L, name = "x".repeat(400))
+        assertTrue(padded.endsWith("=="))
+        val bytes = concat(tag.toByteArray(Charsets.ISO_8859_1), padded.toByteArray(Charsets.ISO_8859_1), "TALB".toByteArray(Charsets.ISO_8859_1))
+        assertEquals(424244L, read(bytes))
     }
 
     @Test
