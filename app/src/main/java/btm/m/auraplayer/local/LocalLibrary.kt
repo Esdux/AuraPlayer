@@ -60,7 +60,7 @@ object LocalLibrary {
     private const val CACHE_DIR = "local"
     private const val CACHE_NAME = "local-library.json"
     // 2：缓存里的标题/歌手可能来自 MediaStore 回落值，引入内嵌标签回落后必须整体失效重扫
-    private const val VERSION = 2
+    private const val VERSION = 3
     private val SELECTION =
         MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.SIZE + " > 0"
 

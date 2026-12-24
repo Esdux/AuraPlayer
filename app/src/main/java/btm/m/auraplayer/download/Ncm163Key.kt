@@ -1,6 +1,6 @@
 package btm.m.auraplayer.download
 
-import android.util.Base64
+import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -19,7 +19,7 @@ internal object Ncm163Key {
     fun encode(musicId: Long, title: String, artist: String, album: String): String {
         if (musicId <= 0L) return ""
         val json = buildString {
-            append("{\"musicId\":").append(musicId)
+            append("music:{\"musicId\":").append(musicId)
             append(",\"musicName\":\"").append(escape(title))
             append("\",\"artist\":[[\"").append(escape(artist)).append("\",0]]")
             append(",\"album\":\"").append(escape(album))
@@ -29,7 +29,7 @@ internal object Ncm163Key {
         return runCatching {
             val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(AES_KEY, "AES"))
-            Base64.encodeToString(cipher.doFinal(json.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            Base64.getEncoder().encodeToString(cipher.doFinal(json.toByteArray(Charsets.UTF_8)))
         }.getOrDefault("")
     }
 

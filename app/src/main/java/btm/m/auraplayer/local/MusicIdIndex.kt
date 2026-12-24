@@ -2,11 +2,12 @@ package btm.m.auraplayer.local
 
 import android.content.Context
 import android.net.Uri
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -226,6 +227,12 @@ class MusicIdIndex private constructor(context: Context) {
         private const val FILE_DIR = "local"
         private const val FILE_NAME = "163key-index.json"
         private const val TAG = "163 key(Don't modify):"
+        private const val CHUNK_SIZE = 64 * 1024
+        private const val CARRY_SIZE = 4 * 1024
+        private const val MAX_SCAN_BYTES = 64L * 1024 * 1024
+        private val TAG_ASCII = TAG.toByteArray(Charsets.ISO_8859_1)
+        private val TAG_UTF16_LE = TAG.toByteArray(Charsets.UTF_16LE)
+        private val TAG_UTF16_BE = TAG.toByteArray(Charsets.UTF_16BE)
         private val AES_KEY = "#14ljk_!\\]&0U<'(".toByteArray(Charsets.UTF_8)
         private val INSTANCE_LOCK = Any()
         @Volatile private var instance: MusicIdIndex? = null
@@ -245,30 +252,121 @@ class MusicIdIndex private constructor(context: Context) {
          * @param uri - 音频地址
          * @returns 网易歌曲 id，未内嵌或解不出为 null
          */
-        fun readEmbeddedMusicId(context: Context, uri: Uri): Long? {
-            val token = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val buffer = ByteArray(512 * 1024)
-                    val read = stream.read(buffer)
-                    if (read <= 0) return@use null
-                    val text = String(buffer, 0, read, Charsets.ISO_8859_1)
-                    val index = text.indexOf(TAG)
-                    if (index < 0) return@use null
-                    text.substring(index + TAG.length)
-                        .takeWhile { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }
-                        .takeIf { it.isNotEmpty() }
+        fun readEmbeddedMusicId(context: Context, uri: Uri): Long? = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                readEmbeddedMusicId(stream)
+            }
+        }.getOrNull()
+
+        /** 纯流实现，供单测覆盖 ASCII/UTF-16LE/UTF-16BE 及跨分块查找。 */
+        internal fun readEmbeddedMusicId(stream: InputStream): Long? {
+            val buffer = ByteArray(CHUNK_SIZE)
+            var carry = ByteArray(0)
+            var total = 0L
+            var limit = MAX_SCAN_BYTES
+            var headerChecked = false
+            while (total < limit) {
+                val want = minOf(buffer.size.toLong(), limit - total).toInt()
+                val read = stream.read(buffer, 0, want)
+                if (read <= 0) break
+                total += read
+                val chunk = buffer.copyOf(read)
+                val data = if (carry.isEmpty()) chunk else ByteArray(carry.size + chunk.size).also {
+                    carry.copyInto(it)
+                    chunk.copyInto(it, carry.size)
                 }
-            }.getOrNull() ?: return null
-            return runCatching {
-                val raw = Base64.decode(token, Base64.DEFAULT)
-                if (raw.isEmpty() || raw.size % 16 != 0) return@runCatching null
-                val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
-                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(AES_KEY, "AES"))
-                val plain = String(cipher.doFinal(raw), Charsets.UTF_8)
-                if (!plain.startsWith("music:")) return@runCatching null
-                Regex("\"musicId\"\\s*:\\s*(\\d+)").find(plain)?.groupValues?.get(1)?.toLongOrNull()
-            }.getOrNull()
+                if (!headerChecked) {
+                    headerChecked = true
+                    if (data.size >= 10 &&
+                        data[0] == 'I'.code.toByte() && data[1] == 'D'.code.toByte() && data[2] == '3'.code.toByte() &&
+                        data[3].toInt() in 2..4
+                    ) {
+                        val declared = ((data[6].toInt() and 0x7F) shl 21) or
+                            ((data[7].toInt() and 0x7F) shl 14) or
+                            ((data[8].toInt() and 0x7F) shl 7) or
+                            (data[9].toInt() and 0x7F)
+                        if (declared > 0) limit = minOf(10L + declared + 10L, MAX_SCAN_BYTES)
+                    }
+                }
+                val hit = findTag(data)
+                if (hit != null) {
+                    val token = extractToken(data, hit)
+                    if (token != null) decodeMusicId(token)?.let { return it }
+                }
+                carry = if (data.size > CARRY_SIZE) {
+                    data.copyOfRange(data.size - CARRY_SIZE, data.size)
+                } else {
+                    data
+                }
+            }
+            return null
         }
+
+        private data class TagHit(val offset: Int, val tagLength: Int, val step: Int, val littleEndian: Boolean)
+
+        private fun findTag(data: ByteArray): TagHit? {
+            val ascii = findBytes(data, TAG_ASCII)?.let { TagHit(it, TAG_ASCII.size, 1, false) }
+            val le = findBytes(data, TAG_UTF16_LE)?.let { TagHit(it, TAG_UTF16_LE.size, 2, true) }
+            val be = findBytes(data, TAG_UTF16_BE)?.let { TagHit(it, TAG_UTF16_BE.size, 2, false) }
+            return listOfNotNull(ascii, le, be).minByOrNull { it.offset }
+        }
+
+        private fun findBytes(data: ByteArray, pattern: ByteArray): Int? {
+            if (pattern.isEmpty() || data.size < pattern.size) return null
+            var i = 0
+            while (i <= data.size - pattern.size) {
+                if (data[i] == pattern[0]) {
+                    var j = 1
+                    while (j < pattern.size && data[i + j] == pattern[j]) j++
+                    if (j == pattern.size) return i
+                }
+                i++
+            }
+            return null
+        }
+
+        private fun extractToken(data: ByteArray, hit: TagHit): String? {
+            var pos = hit.offset + hit.tagLength
+            val token = StringBuilder()
+            if (hit.step == 1) {
+                while (pos < data.size) {
+                    val c = data[pos].toInt() and 0xFF
+                    if (!isBase64(c)) break
+                    token.append(c.toChar())
+                    pos++
+                }
+                if (pos >= data.size) return null
+            } else {
+                while (pos + 1 < data.size) {
+                    val b0 = data[pos].toInt() and 0xFF
+                    val b1 = data[pos + 1].toInt() and 0xFF
+                    val c = if (hit.littleEndian) b0 or (b1 shl 8) else (b0 shl 8) or b1
+                    if (!isBase64(c)) break
+                    token.append(c.toChar())
+                    pos += 2
+                }
+                if (pos + 1 >= data.size) return null
+            }
+            return token.toString().takeIf { it.isNotEmpty() }
+        }
+
+        private fun isBase64(c: Int): Boolean =
+            c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code || c in '0'.code..'9'.code ||
+                c == '+'.code || c == '/'.code || c == '='.code
+
+        private fun decodeMusicId(token: String): Long? = runCatching {
+            val raw = Base64.getDecoder().decode(token)
+            if (raw.isEmpty() || raw.size % 16 != 0) return@runCatching null
+            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(AES_KEY, "AES"))
+            val plain = String(cipher.doFinal(raw), Charsets.UTF_8)
+            val json = when {
+                plain.startsWith("music:") -> plain.removePrefix("music:")
+                plain.startsWith("{") -> plain
+                else -> return@runCatching null
+            }
+            Regex("\"musicId\"\\s*:\\s*(\\d+)").find(json)?.groupValues?.get(1)?.toLongOrNull()
+        }.getOrNull()
 
         internal fun normalizePath(path: String): String =
             path.substringBefore('?').replace('\\', '/').trim().trimEnd('/').lowercase(Locale.ROOT)
