@@ -85,6 +85,21 @@ class MusicIdIndexTest {
     }
 
     @Test
+    fun stopsAtPaddingWhenNextFrameFollowsImmediately() {
+        val tag = "163 key(Don't modify):"
+        val bytes = concat(tag.toByteArray(Charsets.ISO_8859_1), token(424242L).toByteArray(Charsets.ISO_8859_1), "TALB".toByteArray(Charsets.ISO_8859_1))
+        assertEquals(424242L, read(bytes))
+    }
+
+    @Test
+    fun stopsAtUtf16PaddingWhenNextFrameFollowsImmediately() {
+        val tag = "163 key(Don't modify):"
+        val text = tag + token(424243L) + "TALB"
+        val bytes = text.toByteArray(Charsets.UTF_16LE)
+        assertEquals(424243L, read(bytes))
+    }
+
+    @Test
     fun returnsNullWithoutTag() {
         assertNull(read(ByteArray(1024 * 1024) { 0x55 }))
     }

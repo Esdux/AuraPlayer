@@ -328,24 +328,58 @@ class MusicIdIndex private constructor(context: Context) {
         private fun extractToken(data: ByteArray, hit: TagHit): String? {
             var pos = hit.offset + hit.tagLength
             val token = StringBuilder()
+            var completed = false
             if (hit.step == 1) {
                 while (pos < data.size) {
                     val c = data[pos].toInt() and 0xFF
-                    if (!isBase64(c)) break
+                    if (c == '='.code) {
+                        token.append('=')
+                        pos++
+                        if (pos < data.size && data[pos].toInt() == '='.code) {
+                            token.append('=')
+                            pos++
+                        }
+                        completed = true
+                        break
+                    }
+                    if (!isBase64(c)) {
+                        completed = true
+                        break
+                    }
                     token.append(c.toChar())
                     pos++
                 }
-                if (pos >= data.size) return null
+                if (!completed && pos >= data.size) return null
             } else {
                 while (pos + 1 < data.size) {
                     val b0 = data[pos].toInt() and 0xFF
                     val b1 = data[pos + 1].toInt() and 0xFF
                     val c = if (hit.littleEndian) b0 or (b1 shl 8) else (b0 shl 8) or b1
-                    if (!isBase64(c)) break
+                    if (c == '='.code) {
+                        token.append('=')
+                        pos += 2
+                        if (pos + 1 < data.size) {
+                            val c2 = if (hit.littleEndian) {
+                                (data[pos].toInt() and 0xFF) or ((data[pos + 1].toInt() and 0xFF) shl 8)
+                            } else {
+                                ((data[pos].toInt() and 0xFF) shl 8) or (data[pos + 1].toInt() and 0xFF)
+                            }
+                            if (c2 == '='.code) {
+                                token.append('=')
+                                pos += 2
+                            }
+                        }
+                        completed = true
+                        break
+                    }
+                    if (!isBase64(c)) {
+                        completed = true
+                        break
+                    }
                     token.append(c.toChar())
                     pos += 2
                 }
-                if (pos + 1 >= data.size) return null
+                if (!completed && pos + 1 >= data.size) return null
             }
             return token.toString().takeIf { it.isNotEmpty() }
         }
