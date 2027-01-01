@@ -4,6 +4,11 @@
 # 用法：复制到项目的 .circleci/config.yml，按项目调整 Gradle 任务和 APK 路径。
 version: 2.1
 
+parameters:
+  release:
+    type: boolean
+    default: false
+
 jobs:
   build-debug:
     docker:
@@ -54,7 +59,61 @@ jobs:
           path: app/build/outputs/apk/debug
           destination: apk
 
+  build-release:
+    docker:
+      - image: cimg/android:2026.12
+    resource_class: large
+    steps:
+      - checkout
+
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "build.gradle.kts" }}-{{ checksum "app/build.gradle.kts" }}
+            - gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-
+
+      - run:
+          name: Show build environment
+          command: |
+            set -euo pipefail
+            java -version
+            echo "ANDROID_HOME=${ANDROID_HOME:-}"
+            ls "$ANDROID_HOME/platforms"
+            ls "$ANDROID_HOME/build-tools"
+
+      - run:
+          name: Build R8 release APK
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            chmod +x gradlew
+            ./gradlew --no-daemon --stacktrace :app:assembleRelease
+
+      - run:
+          name: Verify release APK
+          command: |
+            set -euo pipefail
+            APK="app/build/outputs/apk/release/app-release.apk"
+            test -s "$APK"
+            APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+            test -x "$APKSIGNER"
+            "$APKSIGNER" verify --verbose "$APK"
+
+      - save_cache:
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+          key: gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "build.gradle.kts" }}-{{ checksum "app/build.gradle.kts" }}
+
+      - store_artifacts:
+          path: app/build/outputs/apk/release
+          destination: apk
+
 workflows:
   build-debug:
+    unless: << pipeline.parameters.release >>
     jobs:
       - build-debug
+  build-release:
+    when: << pipeline.parameters.release >>
+    jobs:
+      - build-release
