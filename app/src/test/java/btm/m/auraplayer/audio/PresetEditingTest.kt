@@ -72,4 +72,37 @@ class PresetEditingTest {
         assertEquals("reference", unknown.selected)
         assertTrue(unknown.config.bypass)
     }
+    @Test fun workshopLibraryPresetsDoNotResetAudioEngineMode() {
+        val workshop = DspPreset("workshop:aura.audio.demo:warm", "Warm", "", EffectsState().custom)
+        val saved = EffectsState(
+            audioEngineMode = AudioEngineMode.AURA_NATIVE,
+            imported = listOf(workshop),
+            selected = workshop.id,
+        )
+        val restored = EffectsStateCodec.decode(EffectsStateCodec.encode(saved), EffectsStateCodec.encodeLibrary(saved.imported))
+        assertEquals(AudioEngineMode.AURA_NATIVE, restored.audioEngineMode)
+        assertEquals(workshop.id, restored.imported.single().id)
+        assertEquals(workshop.id, restored.selected)
+    }
+    @Test fun invalidLibraryRowsDoNotResetAudioEngineMode() {
+        val saved = EffectsState(audioEngineMode = AudioEngineMode.AURA_NATIVE, fade = true)
+        val restored = EffectsStateCodec.decode(
+            EffectsStateCodec.encode(saved),
+            """[{"id":"bad","preset":{}}]""",
+        )
+        assertEquals(AudioEngineMode.AURA_NATIVE, restored.audioEngineMode)
+        assertTrue(restored.fade)
+        assertTrue(restored.imported.isEmpty())
+    }
+    @Test fun defaultAudioEngineIsAuraNativeAndMedia3RoundTrips() {
+        assertEquals(AudioEngineMode.AURA_NATIVE, EffectsState().audioEngineMode)
+        val fromEmpty = EffectsStateCodec.decode("{}")
+        assertEquals(AudioEngineMode.AURA_NATIVE, fromEmpty.audioEngineMode)
+        val explicitMedia3 = EffectsState(audioEngineMode = AudioEngineMode.MEDIA3)
+        val restored = EffectsStateCodec.decode(
+            EffectsStateCodec.encode(explicitMedia3),
+            EffectsStateCodec.encodeLibrary(explicitMedia3.imported),
+        )
+        assertEquals(AudioEngineMode.MEDIA3, restored.audioEngineMode)
+    }
 }

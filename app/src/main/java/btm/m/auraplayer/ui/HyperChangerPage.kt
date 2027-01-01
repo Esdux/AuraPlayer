@@ -85,22 +85,15 @@ internal fun AppPage(
     val surface = MiuixTheme.colorScheme.surface
     val resolvedSurface = if (isOne && onePalette != null) ComposeColor(onePalette.background) else surface
     val materialTint = topBarTint ?: resolvedSurface
-    val backdrop = rememberLayerBackdrop { drawRect(materialTint); drawContent() }
+    val pageBackdrop = rememberAuraLayerBackdrop(materialTint)
+    val backdrop = pageBackdrop.backdrop
     val couiBackdrop = if (recordCouiBackdrop) rememberCouiBackdrop {
         drawRect(materialTint)
         drawContent()
     } else null
-    val progressiveRecording = if (!rasterizeBackdropContent) rememberMiuixLayerBackdrop {
-        drawRect(materialTint)
-        drawContent()
-    } else null
-    val progressiveBackdrop = progressiveRecording ?: rememberMiuixBackdropFromKyant(backdrop)
+    val progressiveBackdrop = rememberMiuixBackdropFromKyant(backdrop)
     val toolbarCollapse = remember(scroll) { { scroll.state.collapsedFraction.coerceIn(0f, 1f) } }
-    val recordedBackdropProgress = if (progressiveRecording != null) {
-        animateFloatAsState(toolbarCollapse(), tween(280, easing = FastOutSlowInEasing), label = "topBarMaterialProgress")
-    } else null
-    val recordProgressiveBackdrop = !useLegacyTopBarBackdrop && uiStyle != AppUiStyle.MATERIAL &&
-        LocalAdvancedMaterialEnabled.current && (recordedBackdropProgress?.value ?: 0f) > 0f
+    val recordedBackdropProgress: State<Float>? = null
     val provideScope: @Composable (@Composable () -> Unit) -> Unit = { inner ->
         if (couiBackdrop != null) ProvideCouiBackdrop(couiBackdrop, inner) else inner()
     }
@@ -113,7 +106,7 @@ internal fun AppPage(
     provideScope {
     Box(Modifier.fillMaxSize().background(resolvedSurface)) {
     if (useLegacyTopBarBackdrop) pageBackground?.let {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) { it() }
+        Box(Modifier.fillMaxSize().auraLayerBackdrop(pageBackdrop)) { it() }
     }
     Scaffold(
         modifier = Modifier.blur(coveredBlur),
@@ -314,20 +307,20 @@ internal fun AppPage(
         // Legacy pages already record their background above. A LayerBackdrop must
         // have a single writer; recording content into it too includes its readers.
         val baseContentModifier = Modifier.fillMaxSize().then(
-            if (useLegacyTopBarBackdrop && pageBackground != null) Modifier else Modifier.layerBackdrop(backdrop)
+            when {
+                useLegacyTopBarBackdrop && pageBackground != null -> Modifier
+                else -> Modifier.auraLayerBackdrop(pageBackdrop)
+            }
         )
-        val contentModifier = if (couiBackdrop != null) {
+        val backdropModifier = if (couiBackdrop != null) {
             baseContentModifier.couiBackdrop(couiBackdrop)
         } else baseContentModifier
-        val backdropModifier = if (recordProgressiveBackdrop && progressiveRecording != null) contentModifier.miuixLayerBackdrop(progressiveRecording)
-            else contentModifier
         Box(
             // Both the toolbar glass and the scroll-edge blur read the same list and artwork.
-            when {
-                rasterizeBackdropContent ->
-                    backdropModifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                usesMochiGlass() -> backdropModifier.graphicsLayer()
-                else -> backdropModifier
+            if (rasterizeBackdropContent) {
+                backdropModifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            } else {
+                backdropModifier
             }
         ) {
             if (!useLegacyTopBarBackdrop) pageBackground?.invoke(this)

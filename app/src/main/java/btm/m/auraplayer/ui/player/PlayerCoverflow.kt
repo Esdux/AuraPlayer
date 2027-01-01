@@ -51,6 +51,7 @@ import btm.m.auraplayer.playback.CoverAnimation
 import btm.m.auraplayer.playback.CoverTheme
 import btm.m.auraplayer.playback.GlowProgressStyle
 import btm.m.auraplayer.playback.NowPlayingConfig
+import btm.m.auraplayer.playback.coverShadowStrengthMultiplier
 import btm.m.auraplayer.spatialcover.SpatialCoverResolveState
 import btm.m.auraplayer.ui.LocalAdaptIrregularCovers
 import btm.m.auraplayer.ui.LocalAdvancedMaterialEnabled
@@ -334,8 +335,9 @@ internal fun PlayerTrackMetadataBlock(
     modifier: Modifier = Modifier,
 ) {
     val mixProgress = mixVisual?.progress?.coerceIn(0f, 1f)
-    val fromAlpha = mixProgress?.let { (1f - it).coerceIn(0f, 1f) } ?: 1f
-    val toAlpha = mixProgress?.coerceIn(0f, 1f) ?: 0f
+    val mixEased = mixProgress?.let { p -> p * p * (3f - 2f * p) }
+    val fromAlpha = mixEased?.let { (1f - it).coerceIn(0f, 1f) } ?: 1f
+    val toAlpha = mixEased?.coerceIn(0f, 1f) ?: 0f
     Box(
         modifier = modifier.clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -506,20 +508,8 @@ internal fun PlayerActionRow(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val modeIcon = when (model.playbackMode) {
-        1 -> R.drawable.ic_player_shuffle
-        2 -> R.drawable.ic_player_repeat_one
-        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> R.drawable.ic_player_heartbeat
-        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> R.drawable.ic_player_roaming
-        else -> R.drawable.ic_player_repeat
-    }
-    val modeDescription = when (model.playbackMode) {
-        1 -> tr("shuffle_mode", "随机播放")
-        2 -> tr("repeat_one_mode", "单曲循环")
-        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> tr("heartbeat_mode", "心动模式")
-        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> tr("roaming_mode", "漫游模式")
-        else -> tr("repeat_all_mode", "列表循环")
-    }
+    val modeIcon = playbackModeIcon(model.playbackMode)
+    val modeDescription = playbackModeLabel(model.playbackMode)
     @Suppress("UNUSED_VARIABLE")
     val revision = model.history.revision
     val favorite = model.isFavorite(song)
@@ -1092,13 +1082,7 @@ internal fun PlayerCoverflowStage(
         )
     }
 
-    val visibleQueue = remember(model.queue, model.queueIndex, model.playbackMode) {
-        if (model.playbackMode == btm.m.auraplayer.ROAMING_PLAYBACK_MODE) {
-            model.queue.take((model.queueIndex + 1).coerceIn(0, model.queue.size))
-        } else {
-            model.queue
-        }
-    }
+    val visibleQueue = rememberVisibleQueue(model)
     val tracks = remember(visibleQueue, song.key) {
         visibleQueue.ifEmpty { listOf(song) }
     }
@@ -1117,6 +1101,7 @@ internal fun PlayerCoverflowStage(
     )
     val latestTargetIndex by rememberUpdatedState(targetIndex)
     val latestStageVisible by rememberUpdatedState(params.stageVisible)
+    val latestMixVisual by rememberUpdatedState(mixVisual)
     var syncingExternalTarget by remember { mutableStateOf(false) }
 
     LaunchedEffect(targetIndex, tracks.size) {
@@ -1125,7 +1110,11 @@ internal fun PlayerCoverflowStage(
         if (pagerState.currentPage != clamped || pagerState.settledPage != clamped) {
             syncingExternalTarget = true
             try {
-                if (latestStageVisible && abs(pagerState.currentPage - clamped) <= 3) {
+                val mv = latestMixVisual
+                val isMixHandoffSnap = mv != null &&
+                    mv.toMediaId.isNotBlank() &&
+                    tracks.getOrNull(clamped)?.key == mv.toMediaId
+                if (!isMixHandoffSnap && latestStageVisible && abs(pagerState.currentPage - clamped) <= 3) {
                     pagerState.animateScrollToPage(clamped)
                 } else {
                     pagerState.scrollToPage(clamped)
@@ -1169,6 +1158,12 @@ internal fun PlayerCoverflowStage(
     val cardShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val useMiuixHighlight = advancedMaterial && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val miuixCenteredHighlight = remember { EdgeStrokes.Default.copy(width = 0.85.dp) }
+    val pauseCoverScale = rememberPauseCoverScale(appearance, model.playbackRequested)
+    val coverShadowScale = if (appearance.coverShadow) {
+        coverShadowStrengthMultiplier(appearance.coverShadowStrength)
+    } else {
+        1f
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         PlayerQueueCounterBadge(
@@ -1274,7 +1269,7 @@ internal fun PlayerCoverflowStage(
                 val blurDp = if (advancedMaterial) transform.blurRadiusDp.dp else 0.dp
                 val translationPx = with(density) { metrics.cardSize.toPx() * transform.translationXFactor }
                 val cameraDist = 14f * density.density
-                val elevationPx = with(density) { (if (isCentered) 26.dp else 10.dp * transform.scale).toPx() }
+                val elevationPx = with(density) { (if (isCentered) 26.dp else 10.dp * transform.scale).toPx() } * coverShadowScale
                 val cardClick: (() -> Unit)? = if (!interactive) {
                     null
                 } else if (isCentered) {
@@ -1301,8 +1296,9 @@ internal fun PlayerCoverflowStage(
                                 rotationY = transform.rotationY
                                 translationX = translationPx
                             }
-                            scaleX = transform.scale
-                            scaleY = transform.scale
+                            val cardScale = transform.scale * (if (isActiveTrack) pauseCoverScale.value else 1f)
+                            scaleX = cardScale
+                            scaleY = cardScale
                             val slotHeroAlpha = if (isActiveTrack) params.heroContentAlpha.value else 1f
                             alpha = transform.contentAlpha * slotHeroAlpha
                         },
@@ -1341,6 +1337,15 @@ internal fun PlayerCoverflowStage(
                             )
                             .clip(cardShape),
                     ) {
+                        val cardMixVisual = when {
+                            isActiveTrack -> mixVisual
+                            mixVisual != null &&
+                                mixVisual.progress >= 0.99f &&
+                                mixVisual.fromMediaId.isNotBlank() &&
+                                track.key == mixVisual.fromMediaId &&
+                                song.key == mixVisual.toMediaId -> mixVisual
+                            else -> null
+                        }
                         // Single persistent Cover composable keyed by card page/track so toggling isActiveTrack never drops the bitmap.
                         Cover(
                             uri = effectiveUri,
@@ -1352,7 +1357,7 @@ internal fun PlayerCoverflowStage(
                             transitionKey = track.key,
                             hdrEligible = isActiveTrack,
                             hdrLabel = track.hdrCoverLabel(),
-                            mixVisual = if (isActiveTrack) mixVisual else null,
+                            mixVisual = cardMixVisual,
                             placeholderTint = activeInk.copy(alpha = 0.3f),
                             spatialState = if (isActiveTrack) spatialCoverState else SpatialCoverResolveState.Idle,
                             spatialActive = isActiveTrack && spatialCoverRendering,
@@ -1364,6 +1369,7 @@ internal fun PlayerCoverflowStage(
                             motionVideoPath = if (isActiveTrack) motionVideoPath else null,
                             motionPlaying = isActiveTrack && motionVideoAllowed && mixVisual == null,
                             motionOverlayAlpha = if (isActiveTrack && mixVisual == null && !spatialCoverRendering) 1f else 0f,
+                            motionMountReady = params.stageSettled,
                         )
 
                         if (transform.dimAlpha > 0.005f) {
@@ -1403,7 +1409,11 @@ internal fun PlayerCoverflowStage(
                     }
 
                     val reflectionArt = if (isActiveTrack) {
-                        mixVisual?.toArtwork ?: song.artwork.ifBlank { track.artwork }
+                        if (mixVisual != null && mixVisual.progress >= 0.5f) {
+                            mixVisual.toArtwork.ifBlank { song.artwork.ifBlank { track.artwork } }
+                        } else {
+                            song.artwork.ifBlank { track.artwork }
+                        }
                     } else {
                         track.artwork
                     }

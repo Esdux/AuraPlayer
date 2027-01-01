@@ -84,6 +84,10 @@ internal const val PARALLAX_SENSITIVITY_DEFAULT = 1.0f
 internal const val LYRIC_SCALE_MIN_PERCENT = -100f
 internal const val LYRIC_SCALE_MAX_PERCENT = 200f
 internal const val LYRIC_SCALE_DEFAULT_PERCENT = 0f
+internal const val COVER_EFFECT_PERCENT_MIN = -100
+internal const val COVER_EFFECT_PERCENT_MAX = 100
+internal const val COVER_EFFECT_PERCENT_DEFAULT = 0
+internal const val PAUSE_SHRINK_DEFAULT_SCALE = 0.85f
 
 internal fun clampParallaxSensitivity(value: Float): Float {
     if (!value.isFinite()) return PARALLAX_SENSITIVITY_DEFAULT
@@ -101,6 +105,18 @@ internal fun lyricScaleMultiplier(percent: Float): Float =
 
 internal fun formatLyricScalePercent(percent: Float): String =
     String.format(Locale.US, "%.1f%%", clampLyricScalePercent(percent))
+
+internal fun clampCoverEffectPercent(value: Int): Int =
+    value.coerceIn(COVER_EFFECT_PERCENT_MIN, COVER_EFFECT_PERCENT_MAX)
+
+internal fun pauseShrinkCoverScale(percent: Int): Float {
+    val clamped = clampCoverEffectPercent(percent)
+    return (PAUSE_SHRINK_DEFAULT_SCALE + (1f - PAUSE_SHRINK_DEFAULT_SCALE) * (clamped / 100f))
+        .coerceIn(0.70f, 1f)
+}
+
+internal fun coverShadowStrengthMultiplier(percent: Int): Float =
+    ((100 + clampCoverEffectPercent(percent)) / 100f).coerceIn(0f, 2f)
 
 internal fun shouldPromptLyricThemePowerNotice(
     target: LyricTheme,
@@ -127,6 +143,7 @@ data class NowPlayingConfig(
     val appleMusicAnimatedCover: Boolean = false,
     val albumAnimatedCover: Boolean = false,
     val appleMusicAlbumRecordLabel: Boolean = false,
+    val albumActionButtonsGlass: Boolean = false,
     val appleMusicArtistArtwork: Boolean = false,
     val artistAnimatedCover: Boolean = false,
     val artistWordmarkLogo: Boolean = true,
@@ -195,6 +212,10 @@ data class NowPlayingConfig(
     val lyricSizeInMoreSheet: Boolean = false,
     val preferEmbeddedLyrics: Boolean = true,
     val preferLyricLibrary: Boolean = true,
+    val pauseShrinkCover: Boolean = false,
+    val pauseShrinkCoverAmount: Int = COVER_EFFECT_PERCENT_DEFAULT,
+    val coverShadow: Boolean = false,
+    val coverShadowStrength: Int = COVER_EFFECT_PERCENT_DEFAULT,
 ) {
     val usesArtworkBackground: Boolean
         get() = if (backgroundOverride) {
@@ -236,6 +257,10 @@ class NowPlayingSettings(context: Context) {
     private val prefs = context.getSharedPreferences("aura.now-playing.v1", Context.MODE_PRIVATE)
     private val mutable = MutableStateFlow(NowPlayingCodec.decode(prefs.getString("config", "{}")!!))
     val state = mutable.asStateFlow()
+    fun reload() {
+        mutable.value = NowPlayingCodec.decode(prefs.getString("config", "{}")!!)
+        btm.m.auraplayer.widget.WidgetUpdateCoordinator.requestUpdate(appContext)
+    }
     fun update(change: (NowPlayingConfig) -> NowPlayingConfig) {
         val next = change(mutable.value).let {
             it.copy(
@@ -251,6 +276,8 @@ class NowPlayingSettings(context: Context) {
                 mainLyricScalePercent = clampLyricScalePercent(it.mainLyricScalePercent),
                 bgLyricScalePercent = clampLyricScalePercent(it.bgLyricScalePercent),
                 lyricFormatPriority = LyricFormat.priorityNames(it.lyricFormatPriority),
+                pauseShrinkCoverAmount = clampCoverEffectPercent(it.pauseShrinkCoverAmount),
+                coverShadowStrength = clampCoverEffectPercent(it.coverShadowStrength),
             )
         }
         mutable.value = next
@@ -301,6 +328,7 @@ internal object NowPlayingCodec {
         put("appleMusicAnimatedCover", c.appleMusicAnimatedCover)
         put("albumAnimatedCover", c.albumAnimatedCover)
         put("appleMusicAlbumRecordLabel", c.appleMusicAlbumRecordLabel)
+        put("albumActionButtonsGlass", c.albumActionButtonsGlass)
         put("appleMusicArtistArtwork", c.appleMusicArtistArtwork)
         put("artistAnimatedCover", c.artistAnimatedCover)
         put("artistWordmarkLogo", c.artistWordmarkLogo)
@@ -327,6 +355,10 @@ internal object NowPlayingCodec {
         put("lyricSizeInMoreSheet", c.lyricSizeInMoreSheet)
         put("preferEmbeddedLyrics", c.preferEmbeddedLyrics)
         put("preferLyricLibrary", c.preferLyricLibrary)
+        put("pauseShrinkCover", c.pauseShrinkCover)
+        put("pauseShrinkCoverAmount", c.pauseShrinkCoverAmount)
+        put("coverShadow", c.coverShadow)
+        put("coverShadowStrength", c.coverShadowStrength)
     }.toString()
     fun decode(raw: String): NowPlayingConfig = runCatching {
         val j = JSONObject(raw); val defaults = NowPlayingConfig()
@@ -396,6 +428,7 @@ internal object NowPlayingCodec {
             appleMusicAnimatedCover = j.optBoolean("appleMusicAnimatedCover", defaults.appleMusicAnimatedCover),
             albumAnimatedCover = j.optBoolean("albumAnimatedCover", defaults.albumAnimatedCover),
             appleMusicAlbumRecordLabel = j.optBoolean("appleMusicAlbumRecordLabel", defaults.appleMusicAlbumRecordLabel),
+            albumActionButtonsGlass = j.optBoolean("albumActionButtonsGlass", defaults.albumActionButtonsGlass),
             appleMusicArtistArtwork = j.optBoolean("appleMusicArtistArtwork", defaults.appleMusicArtistArtwork),
             artistAnimatedCover = j.optBoolean("artistAnimatedCover", defaults.artistAnimatedCover),
             artistWordmarkLogo = j.optBoolean("artistWordmarkLogo", defaults.artistWordmarkLogo),
@@ -446,6 +479,14 @@ internal object NowPlayingCodec {
             lyricSizeInMoreSheet = j.optBoolean("lyricSizeInMoreSheet", defaults.lyricSizeInMoreSheet),
             preferEmbeddedLyrics = j.optBoolean("preferEmbeddedLyrics", defaults.preferEmbeddedLyrics),
             preferLyricLibrary = j.optBoolean("preferLyricLibrary", defaults.preferLyricLibrary),
+            pauseShrinkCover = j.optBoolean("pauseShrinkCover", defaults.pauseShrinkCover),
+            pauseShrinkCoverAmount = clampCoverEffectPercent(
+                j.optInt("pauseShrinkCoverAmount", defaults.pauseShrinkCoverAmount),
+            ),
+            coverShadow = j.optBoolean("coverShadow", defaults.coverShadow),
+            coverShadowStrength = clampCoverEffectPercent(
+                j.optInt("coverShadowStrength", defaults.coverShadowStrength),
+            ),
         )
     }.getOrDefault(NowPlayingConfig())
 }

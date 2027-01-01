@@ -193,7 +193,12 @@ fun Artwork(
 private fun durationText(ms: Long): String = "${ms / 60000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
 
 internal fun Song.shouldShowVipBadge(settings: btm.m.auraplayer.data.Appearance): Boolean =
-    cloud && vip && if (provider == btm.m.auraplayer.data.PROVIDER_QQ) settings.qqShowVipBadge else settings.neteaseShowVipBadge
+    vip && when {
+        workshopPluginId != null -> true
+        !cloud -> false
+        provider == btm.m.auraplayer.data.PROVIDER_QQ -> settings.qqShowVipBadge
+        else -> settings.neteaseShowVipBadge
+    }
 
 @Composable
 internal fun SongVipBadge(
@@ -643,8 +648,9 @@ fun SongsPage(
             val categoryItems = listOf(
                 tr("albums", "专辑") to 0,
                 tr("artists", "艺术家") to 1,
-                tr("playback_lists", "播放列表") to 2,
-                tr("lyric_bookmarks", "歌词收藏夹") to 3,
+                tr("folders", "文件夹") to 2,
+                tr("playback_lists", "播放列表") to 3,
+                tr("lyric_bookmarks", "歌词收藏夹") to 4,
             )
             if (LocalAppUiStyle.current == AppUiStyle.ONE) {
                 val palette = rememberActiveOneUiPalette()
@@ -658,12 +664,18 @@ fun SongsPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowItems.forEach { (label, target) ->
+                                val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                                    cornerRadius = 22.dp,
+                                    squircle = false,
+                                    containerColor = Color(palette.card),
+                                ) { onOpenSecondary(target) }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(sourceModifier)
                                         .clip(RoundedCornerShape(22.dp))
                                         .background(Color(palette.card))
-                                        .clickable { onOpenSecondary(target) }
+                                        .clickable(onClick = seamlessClick)
                                         .padding(horizontal = 10.dp, vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -677,6 +689,7 @@ fun SongsPage(
                                     )
                                 }
                             }
+                            repeat(2 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -692,12 +705,18 @@ fun SongsPage(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowItems.forEach { (label, target) ->
+                                val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                                    cornerRadius = 18.dp,
+                                    squircle = false,
+                                    containerColor = scheme.secondaryContainer,
+                                ) { onOpenSecondary(target) }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(sourceModifier)
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(scheme.secondaryContainer)
-                                        .clickable { onOpenSecondary(target) }
+                                        .clickable(onClick = seamlessClick)
                                         .padding(horizontal = 10.dp, vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -711,6 +730,7 @@ fun SongsPage(
                                     )
                                 }
                             }
+                            repeat(2 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -719,11 +739,12 @@ fun SongsPage(
                     Column {
                         Preference(tr("albums", "专辑"), onClick = { onOpenSecondary(0) })
                         Preference(tr("artists", "艺术家"), onClick = { onOpenSecondary(1) })
-                        Preference(tr("playback_lists", "播放列表"), onClick = { onOpenSecondary(2) })
+                        Preference(tr("folders", "文件夹"), onClick = { onOpenSecondary(2) })
+                        Preference(tr("playback_lists", "播放列表"), onClick = { onOpenSecondary(3) })
                         Preference(
                             tr("lyric_bookmarks", "歌词收藏夹"),
                             summary = bookmarkCount.takeIf { it > 0 }?.let { tr("lyric_bookmarks_count_badge", "%d 条").format(it) },
-                            onClick = { onOpenSecondary(3) },
+                            onClick = { onOpenSecondary(4) },
                         )
                     }
                 }
@@ -770,7 +791,8 @@ internal fun DownloadedMusicPage(model: AuraViewModel, padding: PaddingValues) {
 
 @Composable
 fun CollectionTile(title: String, subtitle: String, art: String, modifier: Modifier = Modifier, circular: Boolean = false, foreground: Color = MiuixTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(2.dp)) {
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 18.dp, onClick = onClick)
+    Column(modifier.then(sourceModifier).clip(RoundedCornerShape(18.dp)).clickable(onClick = seamlessClick).padding(2.dp)) {
         Artwork(art, Modifier.fillMaxWidth().aspectRatio(1f), circular)
         Text(title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
         Text(subtitle, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -782,7 +804,7 @@ fun CollectionTile(title: String, subtitle: String, art: String, modifier: Modif
 fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
     val collections = remember(model.songs, tab) {
         if (tab == 0) model.songs.groupBy { "${it.volume}:${it.albumId}:${it.album}" }.map { (key, tracks) ->
-            MusicCollection("album:$key", tracks.first().album, tracks.first().artist, tracks.sortedBy { it.track }, tracks.first().artwork)
+            MusicCollection("album:$key", tracks.first().album, tracks.first().artist, sortLocalAlbumTracks(tracks), tracks.first().artwork)
         }.sortedBy { it.title }
         else model.songs.groupBy { "${it.volume}:${it.artistId}:${it.artist}" }.map { (key, tracks) ->
             MusicCollection("artist:$key", tracks.first().artist, "${tracks.size} ${tr("song_count", "首歌曲")}", tracks, tracks.first().artwork)
@@ -793,7 +815,7 @@ fun AlbumsArtistsPage(model: AuraViewModel, padding: PaddingValues, tab: Int) {
         if (collections.isEmpty()) item { EmptyState(tr("no_collections", "暂无内容"), tr("library_content_hint", "本地音乐会自动归类到这里")) }
         items(collections.chunked(layout.gridColumns)) { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(if (layout.tablet) 12.dp else 14.dp)) {
-                pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), tab == 1) { model.openCollection(collection) } }
+                pair.forEach { collection -> CollectionTile(collection.title, collection.subtitle, collection.artwork, Modifier.weight(1f), circular = false) { model.openCollection(collection) } }
                 repeat(layout.gridColumns - pair.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -1167,10 +1189,10 @@ internal fun resolvePlaylistCoverUri(
 ): String {
     if (collection.artwork.isNotBlank()) return collection.artwork
     val localPlaylist = model.history.playlists().find { "playlist:${it.id}" == collection.key }
-    val tracks = if (localPlaylist != null) {
-        model.localPlaylistTracks(localPlaylist)
-    } else {
-        cloud?.songs ?: collection.songs
+    val tracks = when {
+        localPlaylist != null -> model.localPlaylistTracks(localPlaylist)
+        SmartPlaylists.isSmartKey(collection.key) -> model.smartPlaylistSongs(collection.key)
+        else -> cloud?.songs ?: collection.songs
     }
     return tracks.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()
 }
@@ -1464,11 +1486,11 @@ internal fun CollectionPage(
     val localPlaylist = remember(collection.key, revision) { model.history.playlists().find { "playlist:${it.id}" == collection.key } }
     val workshopState by model.app.workshop.state.collectAsState()
     val visibleByKey = remember(model.songs) { model.songs.associateBy { it.key } }
-    val rawTracks = remember(localPlaylist, model.songs, cloud?.songs, collection.songs, visibleByKey, workshopState.installed) {
-        if (localPlaylist != null) {
-            model.localPlaylistTracks(localPlaylist)
-        } else {
-            (cloud?.songs ?: collection.songs.filter { it.cloud || it.workshopPluginId != null || it.key in visibleByKey }).distinctBy { it.key }
+    val rawTracks = remember(localPlaylist, model.songs, cloud?.songs, collection.songs, collection.key, visibleByKey, workshopState.installed, revision) {
+        when {
+            localPlaylist != null -> model.localPlaylistTracks(localPlaylist)
+            SmartPlaylists.isSmartKey(collection.key) -> model.smartPlaylistSongs(collection.key)
+            else -> (cloud?.songs ?: collection.songs.filter { it.cloud || it.workshopPluginId != null || it.key in visibleByKey }).distinctBy { it.key }
         }
     }
     val tracks = remember(rawTracks, sortOrder) { sortOrder.applyToPlaylist(rawTracks) }
@@ -2136,12 +2158,58 @@ fun LocalPlaylistsPage(model: AuraViewModel, padding: PaddingValues) {
     var name by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<LocalPlaylist?>(null) }
     var deletion by remember { mutableStateOf<LocalPlaylist?>(null) }
+    val smartPlaylists = remember(revision, model.songs) {
+        listOf(
+            Triple(SmartPlaylists.NEVER_PLAYED, tr("smart_never_played", "从未播放"), tr("smart_never_played_summary", "还没有播放记录的歌曲")),
+            Triple(SmartPlaylists.WEEK_FREQUENT, tr("smart_week_frequent", "本周常听"), tr("smart_week_frequent_summary", "最近 7 天播放过的歌曲，按次数排序")),
+            Triple(SmartPlaylists.HIGH_PLAY, tr("smart_high_play", "高播放次数"), tr("smart_high_play_summary", "播放次数达到 5 次及以上的歌曲")),
+        ).map { (key, title, summary) ->
+            Triple(key, title, summary) to model.smartPlaylistSongs(key)
+        }
+    }
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item("smart_header") {
+            Text(
+                tr("smart_playlists", "智能歌单"),
+                modifier = Modifier.padding(horizontal = 8.dp),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        items(smartPlaylists, key = { it.first.first }) { (meta, tracks) ->
+            val (key, title, summary) = meta
+            SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
+                val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                    cornerRadius = 26.dp,
+                    useAmbientCard = true,
+                ) { model.openCollection(MusicCollection(key, title, summary, tracks, tracks.firstOrNull()?.artwork.orEmpty())) }
+                Row(Modifier.fillMaxWidth().then(sourceModifier).clickable(onClick = seamlessClick)
+                    .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Artwork(tracks.firstOrNull()?.artwork.orEmpty(), Modifier.size(50.dp), cornerRadius = ListArtworkCornerRadius)
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(title, fontWeight = FontWeight.SemiBold)
+                        Text("${tracks.size} ${tr("song_count", "首歌曲")} · $summary", style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        item("local_header") {
+            Text(
+                tr("local_playlists", "本地歌单"),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
         run {
             items(playlists, key = { it.id }) { playlist ->
                 val tracks = remember(playlist, model.songs, workshopState.installed) { model.localPlaylistTracks(playlist) }
                 SeamlessCard(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
-                    Row(Modifier.fillMaxWidth().clickable { model.openCollection(MusicCollection("playlist:${playlist.id}", playlist.name, "", tracks)) }
+                    val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+                        cornerRadius = 26.dp,
+                        useAmbientCard = true,
+                    ) { model.openCollection(MusicCollection("playlist:${playlist.id}", playlist.name, "", tracks)) }
+                    Row(Modifier.fillMaxWidth().then(sourceModifier).clickable(onClick = seamlessClick)
                         .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Artwork(tracks.firstOrNull()?.artwork.orEmpty(), Modifier.size(50.dp), cornerRadius = ListArtworkCornerRadius)
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {

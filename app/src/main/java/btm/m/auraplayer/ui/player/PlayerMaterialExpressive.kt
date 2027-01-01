@@ -128,6 +128,10 @@ internal fun MaterialWavyProgressSlider(
 
     val displayed = if (dragging) dragFraction else valueState
 
+    LaunchedEffect(enabled) {
+        if (!enabled) dragging = false
+    }
+
     Canvas(
         modifier = modifier
             .rainContact(track = 4.dp)
@@ -150,21 +154,28 @@ internal fun MaterialWavyProgressSlider(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    var completedNormally = false
                     dragging = true
                     dragFraction = (down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onChangeState(dragFraction)
-                    var pressed = true
-                    while (pressed) {
-                        val event = awaitPointerEvent()
-                        val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
-                        pointer.consume()
-                        dragFraction = (pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onChangeState(dragFraction)
-                        pressed = pointer.pressed
+                    try {
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                            pointer.consume()
+                            dragFraction = (pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onChangeState(dragFraction)
+                            pressed = pointer.pressed
+                        }
+                        completedNormally = true
+                    } finally {
+                        dragging = false
+                        if (completedNormally) {
+                            onFinishedState()
+                        }
                     }
-                    dragging = false
-                    onFinishedState()
                 }
             }
     ) {
@@ -479,8 +490,11 @@ internal fun MaterialExpressiveVolumeSlider(
             delay(300)
         }
     }
-    val displayedValue = if (usbActive) (if (dragging) value else effectsState.usbVolume) else value
-    val sliderEnabled = usbActive || !manager.isVolumeFixed
+    val isUsbFixedMax = usbActive && effectsState.usbVolumeMode == btm.m.auraplayer.audio.usb.UsbVolumeMode.FIXED_MAX
+    val displayedValue = if (usbActive) {
+        if (isUsbFixedMax) 1f else if (dragging) value else effectsState.usbVolume
+    } else value
+    val sliderEnabled = if (usbActive) !isUsbFixedMax else !manager.isVolumeFixed
 
     val badgeBg = colors.surfaceContainerHigh.copy(alpha = if (colors.dark) .80f else .92f)
     val trackBg = colors.surfaceContainerHighest.copy(alpha = if (colors.dark) .55f else .85f)

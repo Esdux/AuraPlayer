@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -14,6 +15,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.AuraApplication
+import btm.m.auraplayer.audio.AmbientPreset
+import btm.m.auraplayer.data.WorkshopPack
+import btm.m.auraplayer.data.WorkshopShortcut
 import btm.m.auraplayer.data.creditedArtists
 import btm.m.auraplayer.data.isQq
 import btm.m.auraplayer.data.netease
@@ -26,12 +30,14 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.icon.symbol.Album2
+import top.yukonga.miuix.kmp.icon.symbol.Copy
 import top.yukonga.miuix.kmp.icon.symbol.AppRecording
 import top.yukonga.miuix.kmp.icon.symbol.ContactsCircle
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.icon.symbol.EditSubtitle
 import top.yukonga.miuix.kmp.icon.symbol.File
+import top.yukonga.miuix.kmp.icon.symbol.Hide
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Merge
 import top.yukonga.miuix.kmp.icon.symbol.Search
@@ -41,6 +47,7 @@ import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiButtonStyle
+import ui.feice.mochi.basic.MochiSwitch
 import ui.feice.mochi.basic.Text as MochiText
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -50,6 +57,7 @@ internal fun PlayerActionsSheet(
     model: AuraViewModel,
     show: Boolean,
     appearance: NowPlayingConfig,
+    shortcuts: List<WorkshopShortcut>,
     dismiss: () -> Unit,
     openPage: (String) -> Unit,
     closePlayer: () -> Unit,
@@ -60,6 +68,16 @@ internal fun PlayerActionsSheet(
         LocalAuraExpressiveScheme.current?.toPlayerExpressiveColors()
     } else null
     val song = model.current ?: return
+    val workshop by model.app.workshop.state.collectAsState()
+    var openPack by remember { mutableStateOf<WorkshopPack?>(null) }
+    val panels = remember(workshop.installed) {
+        workshop.installed.filter { it.enabled && it.pack?.hasPanel == true }
+    }
+    panels.firstOrNull { it.pack === openPack }?.let { plugin ->
+        WorkshopPanel(model, requireNotNull(plugin.pack), plugin.manifest.localizedName(I18n.language)) {
+            openPack = null
+        }
+    }
     val effects = (LocalContext.current.applicationContext as AuraApplication).effects
     val effectsState by effects.state.collectAsState()
     // Both menus include the actual stream when the catalogue has not arrived yet.
@@ -72,6 +90,8 @@ internal fun PlayerActionsSheet(
     val editWithLyrico = LocalOpenLyricoEditor.current
     val deleteSong = LocalDeleteSong.current
     val lyricOverrides = remember { ManualLyricOverrideStore.of(lyricAppContext) }
+    val context = LocalContext.current
+    val (copyAllLyrics, copyAllSheet) = rememberCopyAllLyricsAction(model, song)
     LaunchedEffect(show, song.key) { if (show) artists = model.resolveSongArtists(song) }
     LaunchedEffect(show, song.key) {
         if (show) lyricOverride = withContext(Dispatchers.IO) { lyricOverrides.get(song.key) }
@@ -83,7 +103,6 @@ internal fun PlayerActionsSheet(
         show = show,
         onDismissRequest = dismiss,
         dismissEnabled = !audioInfoOpen && !model.downloadBusy,
-        initiallyExpanded = true,
         contentPadding = PaddingValues(top = 20.dp, bottom = 12.dp),
         spaceShortContent = true,
         containerColor = effectiveExpressive?.surfaceContainerLow ?: Color.Unspecified,
@@ -92,11 +111,72 @@ internal fun PlayerActionsSheet(
     ) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SheetSongHeader(song, effectiveExpressive)
-            SheetActionCard(effectiveExpressive) {
-                if (song.cloud) {
-                    if (song.netease) {
-                        SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
+            if (model.playbackMode == btm.m.auraplayer.PERSONAL_FM_PLAYBACK_MODE && song.netease) {
+                SheetActionCard(effectiveExpressive) {
+                    SheetActionRow(
+                        MiuixIcons.Symbol.Hide.toImageVector(),
+                        tr("personal_fm_dismiss", "不感兴趣"),
+                        tr("personal_fm_dismiss_hint", "从网易云私人 FM 移除这首歌并切到下一首"),
+                        expressive = effectiveExpressive,
+                    ) {
+                        model.dismissPersonalFmSong(song)
+                        dismiss()
                     }
+                }
+            }
+            if (panels.isNotEmpty()) {
+                SheetActionCard(effectiveExpressive) {
+                    panels.forEach { plugin ->
+                        SheetActionRow(
+                            MiuixIcons.Symbol.AppRecording.toImageVector(),
+                            plugin.manifest.localizedName(I18n.language),
+                            tr("workshop_panel_action", "打开 Mod 面板 · 可读取当前曲目并控制播放"),
+                            expressive = effectiveExpressive,
+                        ) { openPack = plugin.pack }
+                    }
+                }
+            }
+            if (shortcuts.isNotEmpty()) {
+                SheetActionCard(effectiveExpressive) {
+                    for (action in shortcuts) {
+                        when (action) {
+                            is WorkshopShortcut.Seek -> SheetActionRow(
+                                MiuixIcons.Symbol.AppRecording.toImageVector(),
+                                if (action.seconds < 0) tr("workshop_back_seconds", "后退 %1\$d 秒").format(-action.seconds)
+                                else tr("workshop_forward_seconds", "快进 %1\$d 秒").format(action.seconds),
+                                enabled = model.duration > 0,
+                                expressive = effectiveExpressive,
+                            ) {
+                                model.seekTo(model.position + action.seconds * 1000L)
+                                dismiss()
+                            }
+                            is WorkshopShortcut.Speed -> SheetActionRow(
+                                MiuixIcons.Symbol.SearchDevice.toImageVector(),
+                                tr("playback_speed", "倍速播放"),
+                                speedText(action.percent / 100f),
+                                expressive = effectiveExpressive,
+                            ) {
+                                model.changePlaybackSpeed(action.percent / 100f, custom = true)
+                                dismiss()
+                            }
+                            is WorkshopShortcut.Sleep -> SheetActionRow(
+                                MiuixIcons.Symbol.Timer.toImageVector(),
+                                tr("sleep_timer", "定时关闭"),
+                                "${action.minutes} ${tr("minutes", "分钟")}",
+                                expressive = effectiveExpressive,
+                            ) {
+                                model.setSleepTimer(action.minutes)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+            }
+            SheetActionCard(effectiveExpressive) {
+                if (model.canDownloadSong(song)) {
+                    SongDownloadPreference(model, song, show, expressive = effectiveExpressive)
+                }
+                if (song.cloud) {
                     val current = model.streamInfo?.let { stream -> levels.firstOrNull { it.quality.level == stream.level } }
                         ?: levels.firstOrNull { it.quality == model.quality }
                     val summary = current?.let { cloudQualityText(it, model.streamInfo?.takeIf { s -> s.level == it.quality.level }, model.audioFormat, song.isQq) }
@@ -173,12 +253,14 @@ internal fun PlayerActionsSheet(
             SheetActionCard(effectiveExpressive) {
                 val timerEnd = model.sleepTimerEnd
                 val timerRunning = model.sleepRemaining > 0
+                val trackEnd = tr("sleep_timer_track_end", "当前歌曲播完")
                 val albumEnd = tr("sleep_timer_album_end", "当前专辑播完")
                 val queueEnd = tr("sleep_timer_queue_end", "当前队列播完")
                 SheetDropdown(
                     icon = MiuixIcons.Symbol.Timer.toImageVector(),
                     title = tr("sleep_timer", "定时关闭"),
                     summary = when (timerEnd) {
+                        SleepTimerEnd.TRACK -> trackEnd
                         SleepTimerEnd.ALBUM -> albumEnd
                         SleepTimerEnd.QUEUE -> queueEnd
                         null -> if (timerRunning) timerText(model.sleepRemaining) else tr("timer_off", "未开启")
@@ -186,6 +268,8 @@ internal fun PlayerActionsSheet(
                     entry = DropdownEntry(buildList {
                         add(DropdownItem(tr("cancel_timer", "取消定时关闭"),
                             selected = !timerRunning && timerEnd == null, onClick = { model.setSleepTimer(0) }))
+                        add(DropdownItem(trackEnd, selected = timerEnd == SleepTimerEnd.TRACK,
+                            onClick = { model.setSleepTimerEnd(SleepTimerEnd.TRACK) }))
                         add(DropdownItem(albumEnd, selected = timerEnd == SleepTimerEnd.ALBUM,
                             onClick = { model.setSleepTimerEnd(SleepTimerEnd.ALBUM) }))
                         add(DropdownItem(queueEnd, selected = timerEnd == SleepTimerEnd.QUEUE,
@@ -232,13 +316,20 @@ internal fun PlayerActionsSheet(
                     }
                 }
                 if (appearance.lyricSizeInMoreSheet) {
+                    val lyricFontConfig by model.app.lyricFonts.configState.collectAsState()
+                    val lyricFontRevision by model.app.lyricFonts.revision.collectAsState()
+                    val previewFontFamily = remember(lyricFontConfig, lyricFontRevision) {
+                        if (lyricFontConfig.applyToPlayer && lyricFontConfig.selectedFontId.isNotBlank()) {
+                            model.app.lyricFonts.resolveFontFamily(lyricFontConfig.selectedFontId)
+                        } else null
+                    }
                     SheetMultiplierPage(
                         icon = MiuixIcons.Symbol.EditSubtitle.toImageVector(),
                         title = tr("lyrics_size", "歌词大小"),
                         summary = if (model.usesCustomLyricScale) multiplierText(model.customLyricScale) else lyricSizeLabel(model.lyricSize),
                         expressive = effectiveExpressive,
                     ) {
-                        SheetLyricSizePreview(model.playerLyricScale, appearance, effectiveExpressive)
+                        SheetLyricSizePreview(model.playerLyricScale, appearance, effectiveExpressive, previewFontFamily)
                         AuraSheetListCard {
                             for (size in LyricSize.entries) {
                                 MochiSheetListRow(
@@ -266,6 +357,100 @@ internal fun PlayerActionsSheet(
                         }
                     }
                 }
+                run {
+                    val fontStore = model.app.lyricFonts
+                    val fontConfig by fontStore.configState.collectAsState()
+                    val fontEntries by fontStore.entriesState.collectAsState()
+                    val fontRevision by fontStore.revision.collectAsState()
+                    val activeFontName = resolveLyricFontDisplayName(fontConfig.selectedFontId, fontEntries)
+                    val activePreviewFamily = remember(fontConfig.selectedFontId, fontRevision) {
+                        fontStore.resolveFontFamily(fontConfig.selectedFontId)
+                    }
+                    MochiSheetPageLink(
+                        title = tr("lyric_font", "歌词字体"),
+                        enabled = true,
+                        anchor = { onClick, enabled ->
+                            MochiSheetListRow(
+                                title = tr("lyric_font", "歌词字体"),
+                                value = activeFontName,
+                                leading = {
+                                    ui.feice.mochi.icons.MochiIonicon(
+                                        "text",
+                                        style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                        tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                chevron = true,
+                                enabled = enabled,
+                                onClick = onClick,
+                            )
+                        },
+                    ) {
+                        val fg = effectiveExpressive?.onSurface ?: sheetForeground()
+                        AuraSheetListCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                MochiText(
+                                    text = fontConfig.previewText.ifBlank {
+                                        tr("lyric_font_preview_main", "愿我们能说着「有过这样一首歌呢」")
+                                    },
+                                    color = fg,
+                                    style = TextStyle(
+                                        fontFamily = activePreviewFamily,
+                                        fontSize = 19.sp,
+                                        lineHeight = 25.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                                MochiText(
+                                    text = tr("lyric_font_preview_next", "在每一个音符里，细数每一次相遇"),
+                                    color = fg.copy(alpha = 0.72f),
+                                    style = TextStyle(
+                                        fontFamily = activePreviewFamily,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                    ),
+                                )
+                            }
+                        }
+                        if (fontEntries.isNotEmpty()) {
+                            AuraSheetListCard {
+                                for (entry in fontEntries) {
+                                    MochiSheetListRow(
+                                        title = entry.displayName,
+                                        subtitle = entry.format,
+                                        checked = fontConfig.selectedFontId == entry.id,
+                                        onClick = { fontStore.selectFont(entry.id) },
+                                    )
+                                }
+                            }
+                        }
+                        AuraSheetListCard {
+                            for (preset in BuiltinLyricFont.entries) {
+                                MochiSheetListRow(
+                                    title = builtinLyricFontLabel(preset),
+                                    checked = fontConfig.selectedFontId == preset.id,
+                                    onClick = { fontStore.selectFont(preset.id) },
+                                )
+                            }
+                        }
+                        MochiButton(
+                            onClick = {
+                                dismiss()
+                                closePlayer()
+                                openPage("lyric_font_library")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MochiButtonStyle.Tonal,
+                        ) {
+                            MochiText(tr("lyric_font_open_library", "管理与导入字体"))
+                        }
+                    }
+                }
                 MochiSheetListRow(
                     title = tr("view_lyrics", "查看歌词"),
                     leading = { ui.feice.mochi.icons.MochiIonicon("reader", style = ui.feice.mochi.icons.MochiIconStyle.Filled, tint = ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface) },
@@ -274,6 +459,323 @@ internal fun PlayerActionsSheet(
                         dismiss()
                         closePlayer()
                         openPage(btm.m.auraplayer.ui.lyricReaderRoute(song))
+                    },
+                )
+                SheetActionRow(MiuixIcons.Symbol.Copy.toImageVector(), tr("copy_all_lyrics", "复制全部歌词"),
+                    expressive = effectiveExpressive) { copyAllLyrics() }
+                MochiSheetListRow(
+                    title = tr("share_song", "分享歌曲"),
+                    leading = { ui.feice.mochi.icons.MochiIonicon("share-social", style = ui.feice.mochi.icons.MochiIconStyle.Filled, tint = effectiveExpressive?.onSurface ?: sheetForeground()) },
+                    onClick = { shareSong(context, song); dismiss() },
+                )
+            }
+            SheetActionCard(effectiveExpressive) {
+                val loopSongMatches = model.abLoopSongKey == song.key
+                val loopA = if (loopSongMatches) model.abLoopStartMs else -1L
+                val loopB = if (loopSongMatches) model.abLoopEndMs else -1L
+                val abSummary = when {
+                    loopA >= 0L && loopB > loopA -> "A ${loopClockText(loopA)} ↔ B ${loopClockText(loopB)}"
+                    loopA >= 0L -> "A ${loopClockText(loopA)} …"
+                    else -> tr("timer_off", "未开启")
+                }
+                MochiSheetPageLink(
+                    title = tr("ab_loop_title", "A-B 复读"),
+                    enabled = model.duration > 0L,
+                    anchor = { onClick, enabled ->
+                        MochiSheetListRow(
+                            title = tr("ab_loop_title", "A-B 复读"),
+                            value = abSummary,
+                            leading = {
+                                ui.feice.mochi.icons.MochiIonicon(
+                                    "repeat",
+                                    style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                    tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                )
+                            },
+                            chevron = true,
+                            enabled = enabled,
+                            onClick = onClick,
+                        )
+                    },
+                ) {
+                    val fg = effectiveExpressive?.onSurface ?: sheetForeground()
+                    AuraSheetListCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    MochiText(tr("ab_loop_point_a", "起点 A"), color = fg.copy(alpha = 0.65f), style = TextStyle(fontSize = 12.sp))
+                                    MochiText(if (loopA >= 0L) loopClockText(loopA) else "--:--", color = fg, style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    MochiText(tr("ab_loop_point_b", "终点 B"), color = fg.copy(alpha = 0.65f), style = TextStyle(fontSize = 12.sp))
+                                    MochiText(if (loopB > 0L) loopClockText(loopB) else "--:--", color = fg, style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MochiButton(
+                                    onClick = { model.setAbLoopPointA() },
+                                    modifier = Modifier.weight(1f),
+                                    style = MochiButtonStyle.Filled,
+                                ) { MochiText(tr("ab_loop_set_a", "设起点 A")) }
+                                MochiButton(
+                                    onClick = { model.setAbLoopPointB() },
+                                    modifier = Modifier.weight(1f),
+                                    style = MochiButtonStyle.Filled,
+                                ) { MochiText(tr("ab_loop_set_b", "设终点 B")) }
+                            }
+                            if (loopA >= 0L) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiButton(onClick = { model.nudgeAbLoopA(-1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("A -1s") }
+                                    MochiButton(onClick = { model.nudgeAbLoopA(1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("A +1s") }
+                                    if (loopB > 0L) {
+                                        MochiButton(onClick = { model.nudgeAbLoopB(-1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("B -1s") }
+                                        MochiButton(onClick = { model.nudgeAbLoopB(1000L) }, modifier = Modifier.weight(1f), style = MochiButtonStyle.Tonal) { MochiText("B +1s") }
+                                    }
+                                }
+                            }
+                            MochiButton(
+                                onClick = { model.loopCurrentLyricLine() },
+                                enabled = model.lyrics.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MochiButtonStyle.Tonal,
+                            ) { MochiText(tr("ab_loop_current_lyric", "循环当前歌词句")) }
+                            if (loopA >= 0L || loopB > 0L) {
+                                MochiButton(
+                                    onClick = { model.clearAbLoop() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MochiButtonStyle.Tonal,
+                                ) { MochiText(tr("ab_loop_clear", "清除循环")) }
+                            }
+                        }
+                    }
+                }
+                run {
+                    val lyricOffsetRevision = model.app.lyricOffsets.revision
+                    val lyricOffsetMs = remember(song.key, lyricOffsetRevision) {
+                        model.app.lyricOffsets.offsetMs(song.key)
+                    }
+                    val offsetSummary = when {
+                        lyricOffsetMs > 0 -> tr("lyric_offset_later_value", "延后 %1$.1f 秒").format(lyricOffsetMs / 1000f)
+                        lyricOffsetMs < 0 -> tr("lyric_offset_earlier_value", "提前 %1$.1f 秒").format(-lyricOffsetMs / 1000f)
+                        else -> tr("timer_off", "未开启")
+                    }
+                    MochiSheetPageLink(
+                        title = tr("lyric_offset", "歌词校准"),
+                        enabled = true,
+                        anchor = { onClick, enabled ->
+                            MochiSheetListRow(
+                                title = tr("lyric_offset", "歌词校准"),
+                                value = offsetSummary,
+                                leading = {
+                                    ui.feice.mochi.icons.MochiIonicon(
+                                        "timer",
+                                        style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                        tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                chevron = true,
+                                enabled = enabled,
+                                onClick = onClick,
+                            )
+                        },
+                    ) {
+                        val fg = effectiveExpressive?.onSurface ?: sheetForeground()
+                        AuraSheetListCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                MochiText(
+                                    tr("lyric_offset_summary", "歌词比歌声快或慢时，按歌曲单独微调。正值让歌词延后出现，并同步到悬浮歌词、歌词岛和蓝牙歌词。"),
+                                    color = fg.copy(alpha = 0.72f),
+                                    style = TextStyle(fontSize = 13.sp),
+                                )
+                                MochiText(
+                                    offsetSummary,
+                                    color = fg,
+                                    style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(-btm.m.auraplayer.lyrics.LYRIC_OFFSET_COARSE_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Tonal,
+                                    ) { MochiText(tr("lyric_offset_earlier_coarse", "提前 0.5 秒")) }
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(btm.m.auraplayer.lyrics.LYRIC_OFFSET_COARSE_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Tonal,
+                                    ) { MochiText(tr("lyric_offset_later_coarse", "延后 0.5 秒")) }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(-btm.m.auraplayer.lyrics.LYRIC_OFFSET_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Filled,
+                                    ) { MochiText(tr("lyric_offset_earlier_fine", "提前 0.1 秒")) }
+                                    MochiButton(
+                                        onClick = { model.adjustCurrentLyricOffset(btm.m.auraplayer.lyrics.LYRIC_OFFSET_STEP_MS) },
+                                        modifier = Modifier.weight(1f),
+                                        style = MochiButtonStyle.Filled,
+                                    ) { MochiText(tr("lyric_offset_later_fine", "延后 0.1 秒")) }
+                                }
+                                MochiButton(
+                                    onClick = { model.resetCurrentLyricOffset() },
+                                    enabled = lyricOffsetMs != 0,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    style = MochiButtonStyle.Tonal,
+                                ) { MochiText(tr("lyric_offset_reset", "恢复同步")) }
+                            }
+                        }
+                    }
+                }
+                run {
+                    val ambientEngine = model.app.ambientSoundscape
+                    val ambient by ambientEngine.state.collectAsState()
+                    val ambientSummary = when {
+                        !ambient.enabled -> tr("timer_off", "未开启")
+                        ambient.activePresetId != null -> ambientPresetLabel(ambient.activePresetId)
+                        ambient.activeLayerCount > 0 -> tr("ambient_layers_active", "%d 层氛围").format(ambient.activeLayerCount)
+                        else -> tr("timer_off", "未开启")
+                    }
+                    MochiSheetPageLink(
+                        title = tr("ambient_title", "伴听氛围"),
+                        enabled = true,
+                        anchor = { onClick, enabled ->
+                            MochiSheetListRow(
+                                title = tr("ambient_title", "伴听氛围"),
+                                value = ambientSummary,
+                                leading = {
+                                    ui.feice.mochi.icons.MochiIonicon(
+                                        "rainy",
+                                        style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                                        tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                                    )
+                                },
+                                chevron = true,
+                                enabled = enabled,
+                                onClick = onClick,
+                            )
+                        },
+                    ) {
+                        AuraSheetListCard {
+                            MochiSheetListRow(
+                                title = tr("ambient_enable", "开启伴听氛围"),
+                                subtitle = tr("ambient_enable_hint", "实时合成环境声，不占用音频焦点"),
+                                trailing = { MochiSwitch(checked = ambient.enabled, onCheckedChange = ambientEngine::setEnabled) },
+                                onClick = { ambientEngine.setEnabled(!ambient.enabled) },
+                            )
+                            MochiSheetListRow(
+                                title = tr("ambient_follow_playback", "跟随音乐启停"),
+                                trailing = { MochiSwitch(checked = ambient.followPlayback, onCheckedChange = ambientEngine::setFollowPlayback) },
+                                onClick = { ambientEngine.setFollowPlayback(!ambient.followPlayback) },
+                            )
+                        }
+                        AuraSheetListCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (preset in listOf(AmbientPreset.VINYL_CAFE, AmbientPreset.RAINY_STUDY)) {
+                                        MochiButton(
+                                            onClick = {
+                                                ambientEngine.applyPreset(preset)
+                                                if (!ambient.enabled) ambientEngine.setEnabled(true)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            style = if (ambient.activePresetId == preset.id) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
+                                        ) { MochiText(ambientPresetLabel(preset.id)) }
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (preset in listOf(AmbientPreset.WINTER_HEARTH, AmbientPreset.DEEP_TIDE)) {
+                                        MochiButton(
+                                            onClick = {
+                                                ambientEngine.applyPreset(preset)
+                                                if (!ambient.enabled) ambientEngine.setEnabled(true)
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            style = if (ambient.activePresetId == preset.id) MochiButtonStyle.Filled else MochiButtonStyle.Tonal,
+                                        ) { MochiText(ambientPresetLabel(preset.id)) }
+                                    }
+                                }
+                            }
+                        }
+                        AuraSheetListCard {
+                            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                EditableSliderPreference(
+                                    title = tr("ambient_master", "氛围总音量"),
+                                    value = ambient.masterVolume,
+                                    valueText = "${(ambient.masterVolume * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0.45f,
+                                    onValueChange = ambientEngine::setMasterVolume,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_vinyl", "黑胶底噪"),
+                                    value = ambient.vinylLevel,
+                                    valueText = "${(ambient.vinylLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setVinylLevel,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_rain", "窗外细雨"),
+                                    value = ambient.rainLevel,
+                                    valueText = "${(ambient.rainLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setRainLevel,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_fire", "壁炉噼啪"),
+                                    value = ambient.fireLevel,
+                                    valueText = "${(ambient.fireLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setFireLevel,
+                                    onValueChangeFinished = {},
+                                )
+                                EditableSliderPreference(
+                                    title = tr("ambient_ocean", "深海潮汐"),
+                                    value = ambient.oceanLevel,
+                                    valueText = "${(ambient.oceanLevel * 100f).roundToInt()}%",
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    defaultValue = 0f,
+                                    onValueChange = ambientEngine::setOceanLevel,
+                                    onValueChangeFinished = {},
+                                )
+                            }
+                        }
+                    }
+                }
+                MochiSheetListRow(
+                    title = tr("beat_lab_title", "律动实验室"),
+                    subtitle = tr("beat_lab_subtitle", "音符捕手 · 拍速雷达 · 今日乐签"),
+                    leading = {
+                        ui.feice.mochi.icons.MochiIonicon(
+                            "sparkles",
+                            style = ui.feice.mochi.icons.MochiIconStyle.Filled,
+                            tint = effectiveExpressive?.onSurface ?: ui.feice.mochi.theme.MochiTheme.colorScheme.onSurface,
+                        )
+                    },
+                    chevron = true,
+                    onClick = {
+                        dismiss()
+                        closePlayer()
+                        openPage("aura_beat_lab")
                     },
                 )
             }
@@ -289,6 +791,7 @@ internal fun PlayerActionsSheet(
             }
         }
     }
+    copyAllSheet()
     if (!song.cloud) {
         AudioInfoDialog(
             song = song,
@@ -362,6 +865,7 @@ private fun SheetLyricSizePreview(
     scale: Float,
     appearance: NowPlayingConfig,
     expressive: PlayerExpressiveColors?,
+    fontFamily: androidx.compose.ui.text.font.FontFamily? = null,
 ) {
     val previewScale = scale * .8f
     val mainScale = previewScale * lyricScaleMultiplier(appearance.mainLyricScalePercent)
@@ -382,6 +886,7 @@ private fun SheetLyricSizePreview(
                     tr("lyric_size_preview_original", "「こんな歌あったね」って\n出会いを数えられるように"),
                     color = foreground,
                     style = TextStyle(
+                        fontFamily = fontFamily,
                         fontSize = (PLAYER_MAIN_LYRIC_SP * mainScale).sp,
                         lineHeight = (PLAYER_MAIN_LYRIC_SP * mainScale * 1.2f).sp,
                         fontWeight = FontWeight(spec.mainWeight),
@@ -396,6 +901,7 @@ private fun SheetLyricSizePreview(
                     text = "$pronunciation\n$translation",
                     color = foreground.copy(alpha = .75f),
                     style = TextStyle(
+                        fontFamily = fontFamily,
                         fontSize = size.sp,
                         lineHeight = (size * 1.25f).sp,
                         fontWeight = FontWeight(spec.subWeight),
@@ -437,5 +943,16 @@ internal fun cloudDownloadText(value: CloudQuality, song: btm.m.auraplayer.data.
     return "${qualityName(value.quality)} · $size"
 }
 private fun timerText(ms: Long) = "${(ms + 999) / 60_000}:${((ms + 999) / 1000 % 60).toString().padStart(2, '0')}"
+private fun loopClockText(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+    return "${totalSec / 60}:${(totalSec % 60).toString().padStart(2, '0')}"
+}
+internal fun ambientPresetLabel(id: String?): String = when (id) {
+    AmbientPreset.VINYL_CAFE.id -> tr("ambient_preset_vinyl_cafe", "黑胶咖啡馆")
+    AmbientPreset.RAINY_STUDY.id -> tr("ambient_preset_rainy_study", "雨夜书房")
+    AmbientPreset.WINTER_HEARTH.id -> tr("ambient_preset_winter_hearth", "炉火冬夜")
+    AmbientPreset.DEEP_TIDE.id -> tr("ambient_preset_deep_tide", "深海潮汐")
+    else -> tr("ambient_title", "伴听氛围")
+}
 private fun speedText(speed: Float) = speed.toString().removeSuffix(".0") + "×"
 private fun multiplierText(value: Float) = String.format(Locale.US, "%.2f×", value)

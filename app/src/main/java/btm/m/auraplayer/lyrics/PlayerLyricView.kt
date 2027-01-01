@@ -147,6 +147,13 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private var builtLyricTheme: LyricTheme = LyricTheme.BLUR
     private var smartWrap = true
     private var builtSmartWrap = true
+    private var customFontId: String = ""
+    private var customFontRevision: Long = -1L
+    private var customTypeface: Typeface? = null
+    private var overrideThemeFont: Boolean = true
+    private var builtFontId: String = ""
+    private var builtFontRevision: Long = -1L
+    private var builtOverrideThemeFont: Boolean = true
     private var tokyoLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK
     private var themeSpec = lyricThemeSpec(LyricTheme.BLUR)
     private var spatialEnabled = false
@@ -167,11 +174,17 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     /** 每行最近生成的任意档遮罩：距离档切换时先拿它顶上，别让这一帧退化成清晰字形。 */
     private val lastMask = HashMap<Int, Bitmap>()
-    private val masks = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+
+    private val masks = object : LruCache<Long, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: Long, value: Bitmap) = value.allocationByteCount
     }
-    private val pending = mutableSetOf<String>()
+    private val pending = mutableSetOf<Long>()
     private val maskBlend = LyricMaskBlend()
+    private val blurDestRect = RectF()
+    private val edgeMaskXfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    private var cachedEdgeMaskShader: LinearGradient? = null
+    private var cachedEdgeMaskHeight = -1
+    private var cachedEdgeMaskFeather = -1f
     private var focus = -1
     private var springK = 170f
     private var lastFrame = 0L
@@ -182,6 +195,9 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     /** 全局歌词偏移（毫秒），由「全局歌词偏移」设置注入 */
     private var offsetMs = 0L
     private var playbackSpeed = 1f
+    private var catchUpRate = 1f
+    private var monotonicFloorMs = 0L
+    private var hasPlayhead = false
     private var playing = false
     private var manual = 0f
     private var manualUntil = 0L
@@ -196,6 +212,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private val pvPath = Path()
     private val pvRect = RectF()
     private val timestampPaint = paint(12f, 600).apply { textAlign = Paint.Align.RIGHT }
+    private val introDotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var lastPosition = 0L
     private var jumped = false
     private var primeAppearance = true
@@ -259,6 +276,20 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         if (lyricTheme == theme) return
         lyricTheme = theme
         themeSpec = lyricThemeSpec(theme)
+        timestampPaint.typeface = themedTypeface(themeSpec.subWeight, themeSpec.italicSub)
+        masks.evictAll()
+        rebuild()
+        invalidate()
+    }
+
+    fun lyricFont(fontId: String, typeface: Typeface?, overrideTheme: Boolean = true, revision: Long = 0L) {
+        if (customFontId == fontId && customTypeface === typeface &&
+            overrideThemeFont == overrideTheme && customFontRevision == revision
+        ) return
+        customFontId = fontId
+        customTypeface = typeface
+        overrideThemeFont = overrideTheme
+        customFontRevision = revision
         timestampPaint.typeface = themedTypeface(themeSpec.subWeight, themeSpec.italicSub)
         masks.evictAll()
         rebuild()
@@ -385,20 +416,54 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val shifted = ms + offsetMs
         val now = SystemClock.uptimeMillis()
         val expected = interpolatedPosition(now)
-        if (abs(shifted - expected) > 800) jumped = true
-        playhead = shifted; sampledAt = now; playing = isPlaying
+        val speedChanged = abs(speed - playbackSpeed) > 0.001f
+        val isSeek = hasPlayhead && abs(shifted - expected) > 800L
+        if (!hasPlayhead || !isPlaying || speedChanged || isSeek) {
+            if (isSeek) jumped = true
+            playhead = shifted
+            sampledAt = now
+            monotonicFloorMs = shifted
+            catchUpRate = 1f
+            hasPlayhead = true
+        } else if (shifted >= expected) {
+            playhead = shifted
+            sampledAt = now
+            monotonicFloorMs = max(monotonicFloorMs, shifted)
+            catchUpRate = 1f
+        } else {
+            // Ignore small backward jitter from async position polling while playing; hold the
+            // monotonic rendered position and slightly dampen the extrapolation rate until audio catches up.
+            val aheadMs = expected - shifted
+            playhead = expected
+            sampledAt = now
+            monotonicFloorMs = max(monotonicFloorMs, expected)
+            catchUpRate = when {
+                aheadMs > 180L -> 0.5f
+                aheadMs > 60L -> 0.8f
+                else -> 0.94f
+            }
+        }
+        playing = isPlaying
         playbackSpeed = speed
         invalidate()
     }
 
-    private fun interpolatedPosition(now: Long): Long =
-        playhead + if (playing) ((now - sampledAt) * playbackSpeed).toLong() else 0L
+    private fun interpolatedPosition(now: Long): Long {
+        if (!playing) return playhead
+        val raw = playhead + ((now - sampledAt).coerceAtLeast(0L) * playbackSpeed * catchUpRate).toLong()
+        val clamped = max(monotonicFloorMs, raw)
+        monotonicFloorMs = clamped
+        return clamped
+    }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w != oldw) rebuild()
     }
     private fun themedTypeface(weight: Int, italic: Boolean): Typeface {
-        val base = if (themeSpec.fontFamilyName == "default") {
+        val custom = customTypeface
+        val base = if (custom != null && (overrideThemeFont || themeSpec.fontFamilyName == "default")) {
+            custom
+        } else if (themeSpec.fontFamilyName == "default") {
             Typeface.DEFAULT
         } else {
             Typeface.create(themeSpec.fontFamilyName, Typeface.NORMAL)
@@ -460,10 +525,14 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val spacing = lineSpacingScale; val insetDp = horizontalInsetDp; val wrapOn = smartWrap
         val activeTheme = lyricTheme
         val activeSpec = themeSpec
+        val activeFontId = customFontId
+        val activeFontRev = customFontRevision
+        val activeOverrideTheme = overrideThemeFont
         // Retain the layout and appearance when the same content is attached again unchanged.
         if (source === lines && builtWidth == width && builtMode == mode && builtScale == scale &&
             builtBgScale == bgScale && builtLineSpacing == spacing && builtHorizontalInsetDp == insetDp &&
-            builtLyricTheme == activeTheme && builtSmartWrap == wrapOn
+            builtLyricTheme == activeTheme && builtSmartWrap == wrapOn && builtFontId == activeFontId &&
+            builtFontRevision == activeFontRev && builtOverrideThemeFont == activeOverrideTheme
         ) return
         val gen = ++generation
         val targetWidth = width
@@ -498,11 +567,11 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                         main.height + (if (bg == null) 0f else bg.height + 3 * d) + (if (under == null) 0f else under.height + 5 * d),
                         contentW)
                 }
-                val prepared = linkedMapOf<String, Bitmap>()
+                val prepared = linkedMapOf<Long, Bitmap>()
                 for ((i, distance) in initialLyricMaskDepths(lines, FloatArray(built.size) { built[it].height },
                     positionMs, viewportHeight, rowGapPx, 40 * d)) {
                     ensureActive()
-                    prepared["$i:$distance"] = buildDepthMask(built[i], distance, mode)
+                    prepared[lyricMaskKey(i, distance)] = buildDepthMask(built[i], distance, mode)
                 }
                 built to prepared
             }
@@ -511,12 +580,13 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             // 那一瞬间整屏没有模糊（观感是"全局模糊闪一下消失"）。LRU 自己会淘汰。
             source = lines; rows = built; pending.clear(); lastMask.clear()
             prepared.forEach { (key, bitmap) ->
-            masks.put(key, bitmap)
-            key.substringBefore(':').toIntOrNull()?.let { lastMask[it] = bitmap }
-        }
-            maskBlend.reset(prepared.keys)
+                masks.put(key, bitmap)
+                lastMask[(key shr 4).toInt()] = bitmap
+            }
+            maskBlend.resetLongs(prepared.keys)
             builtWidth = targetWidth; builtMode = mode; builtScale = scale; builtBgScale = bgScale
             builtLineSpacing = spacing; builtHorizontalInsetDp = insetDp; builtLyricTheme = activeTheme; builtSmartWrap = wrapOn
+            builtFontId = activeFontId; builtFontRevision = activeFontRev; builtOverrideThemeFont = activeOverrideTheme
             heights = FloatArray(rows.size) { rows[it].height }
             var y = 0f
             base = FloatArray(rows.size) { i -> y.also { y += heights[i] + rowGapPx } }
@@ -543,6 +613,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1000f).coerceIn(0f, .05f)
         lastFrame = now
         val ms = interpolatedPosition(now).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val introActive = LyricIntro.active(source, ms) && !dragging && now >= manualUntil
+        val introHandoff = LyricIntro.handoff(source, ms)
         val index = source.indexOfLast { it.start <= ms }.coerceAtLeast(0)
         val previousCount = singing.count
         val groupChanged = singing.update(source, ms, LyricFocus.DEFAULT_LIMIT, index)
@@ -606,12 +678,15 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         var prevStarY = 0f
         for ((i, row) in rows.withIndex()) {
             moving = LyricMotion.step(i, scroll, aim, next, velocity, aimAt, now, dt, false, springK, c, height * LyricMotion.SEEK_SPEED_BANDS) != 0 || moving
-            val focused = if (visualFocus >= 0) i == visualFocus else singing.contains(i)
-            val focusDistance = if (visualFocus >= 0) abs(i - visualFocus) else singing.distance(i)
+            val focused = if (introActive && !introHandoff) false
+                else if (visualFocus >= 0) i == visualFocus else singing.contains(i)
+            val focusDistance = if (introActive && !introHandoff) i + 1
+                else if (visualFocus >= 0) abs(i - visualFocus) else singing.distance(i)
             val targetBlur = LyricMotion.depthBlur(focusDistance, d) * blurScale
             moving = LyricMotion.appearance(i, emphasis, lit, scales, blurs, focused, visualFocus >= 0, ms, row.line.start,
                 now >= aimAt[i], dt, singing.count, heights[i], height.toFloat(), targetBlur) != 0 || moving
-            val y = anchor + singing.position(i, base) - scroll[i] + manual
+            val y = anchor + singing.position(i, base) - scroll[i] + manual +
+                if (introActive) 46f * d else 0f
             if (y + row.height < -40 * d || y > height + 40 * d) continue
             if (i == browseSelected && browseAlpha > 0f) {
                 val boxHorizontalInset = kotlin.math.max(0f, horizontalInsetDp - 14f) * d
@@ -837,14 +912,16 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             val distance = focusDistance.coerceIn(1, 4)
             val maxBlur = LyricMotion.depthBlur(distance, d) * blurScale
             // Blend the cached depth mask and the sharp glyphs; no abrupt bitmap swap.
-            val blurred = if (blurs[i] > .01f * d && maxBlur > .01f * d) blurred(i, distance) else null
-            val readiness = maskBlend.amount("$i:$distance", blurred != null, dt)
+            val maskKey = lyricMaskKey(i, distance)
+            val blurred = if (blurs[i] > .01f * d && maxBlur > .01f * d) blurred(i, distance, maskKey) else null
+            val readiness = maskBlend.amount(maskKey, blurred != null, dt)
             if (blurred != null && readiness < 1f) moving = true
             val blurMix = if (maxBlur > .01f * d) (blurs[i] / maxBlur).coerceIn(0f, 1f) * readiness else 0f
             if (blurred != null) {
                 imagePaint.alpha = (alpha * blurMix * 255).toInt().coerceIn(0, 255)
                 val pad = 16 * d
-                canvas.drawBitmap(blurred, null, RectF(-pad, -pad, row.main.width + pad, row.height + pad), imagePaint)
+                blurDestRect.set(-pad, -pad, row.main.width + pad, row.height + pad)
+                canvas.drawBitmap(blurred, null, blurDestRect, imagePaint)
             }
             if (blurMix < .999f) {
                 val sharpAlpha = alpha * (1f - blurMix)
@@ -903,20 +980,31 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             }
             canvas.restoreToCount(save)
         }
+        if (introActive) {
+            drawIntroDots(canvas, ms, introHandoff)
+            moving = true
+        }
         val feather = min(26f * d, height * .24f)
         if (feather > 0f) {
-            edgeMaskPaint.shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                intArrayOf(
-                    0x00000000,
-                    0xFFFFFFFF.toInt(),
-                    0xFFFFFFFF.toInt(),
-                    0x00000000,
-                ),
-                floatArrayOf(0f, feather / height, 1f - feather / height, 1f),
-                Shader.TileMode.CLAMP,
-            )
-            edgeMaskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            var shader = cachedEdgeMaskShader
+            if (shader == null || cachedEdgeMaskHeight != height || cachedEdgeMaskFeather != feather) {
+                shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    intArrayOf(
+                        0x00000000,
+                        0xFFFFFFFF.toInt(),
+                        0xFFFFFFFF.toInt(),
+                        0x00000000,
+                    ),
+                    floatArrayOf(0f, feather / height, 1f - feather / height, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+                cachedEdgeMaskShader = shader
+                cachedEdgeMaskHeight = height
+                cachedEdgeMaskFeather = feather
+            }
+            edgeMaskPaint.shader = shader
+            edgeMaskPaint.xfermode = edgeMaskXfermode
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), edgeMaskPaint)
             edgeMaskPaint.xfermode = null
             edgeMaskPaint.shader = null
@@ -924,18 +1012,43 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         canvas.restoreToCount(lyricLayer)
         lastPosition = ms.toLong()
         val keepCityWalkAlive = lyricTheme == LyricTheme.TOKYO_CITYSCAPE && browseAlpha < 0.95f
-        if (playing || moving || keepCityWalkAlive || pending.isNotEmpty()) postInvalidateOnAnimation()
+        if (playing || moving || introActive || keepCityWalkAlive || pending.isNotEmpty()) postInvalidateOnAnimation()
         else if (browsing && !dragging) postInvalidateDelayed((manualUntil - now + 1).coerceAtLeast(1))
     }
 
+    private fun drawIntroDots(canvas: Canvas, positionMs: Int, handoff: Boolean) {
+        val firstStart = LyricIntro.firstSungStartMs(source).coerceAtLeast(1)
+        val remaining = (firstStart - positionMs).coerceAtLeast(0)
+        val progress = (positionMs.toFloat() / firstStart).coerceIn(0f, 1f)
+        val breath = 0.5f + 0.5f * sin((positionMs % LyricIntro.BREATH_MS.toInt()) / LyricIntro.BREATH_MS * (Math.PI * 2.0)).toFloat()
+        val pulse = if (handoff) {
+            val t = 1f - remaining / LyricIntro.HANDOFF_MS.toFloat()
+            if (t < .45f) 1f + .28f * (t / .45f) else (1.28f - .63f * ((t - .45f) / .55f)).coerceAtLeast(.65f)
+        } else {
+            .92f + .16f * breath
+        }
+        val fade = if (handoff) (remaining / LyricIntro.HANDOFF_MS.toFloat()).coerceIn(0f, 1f) else 1f
+        val radius = 5.4f * d * pulse
+        val gap = 16.5f * d
+        val originX = horizontalInsetDp * d + radius
+        val originY = height * .15f + radius + 6f * d
+        for (i in 0 until 3) {
+            val fill = ((progress * 3.15f) - i).coerceIn(0f, 1f)
+            val cx = originX + i * gap
+            introDotPaint.style = Paint.Style.FILL
+            introDotPaint.color = inkArgb
+            introDotPaint.alpha = ((.22f + .78f * fill) * fade * 255).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, originY, radius, introDotPaint)
+        }
+    }
+
     /** Same downsampled, per-distance BlurMaskFilter cache as HyperChanger LyricView.makeBlurred. */
-    private fun blurred(index: Int, distance: Int): Bitmap? {
-        val key = "$index:$distance"
+    private fun blurred(index: Int, distance: Int, key: Long): Bitmap? {
         masks.get(key)?.let { return it }
         // 滚动时每行的 focusDistance 都在变，新档位要等异步重建；那一两帧该行会退化成完全
         // 清晰，整屏看上去就是「模糊闪一下」。距离只差一档的遮罩模糊半径相近，先顶上去。
         val neighbor = if (distance > 2) distance - 1 else distance + 1
-        val fallback = masks.get("$index:$neighbor") ?: lastMask[index]
+        val fallback = masks.get(lyricMaskKey(index, neighbor)) ?: lastMask[index]
         if (!pending.add(key)) return fallback
         val gen = generation; val row = rows[index]; val owner = scope ?: return null
         // Clone on the UI thread. The live TextPaint alpha/shader is changed during onDraw;

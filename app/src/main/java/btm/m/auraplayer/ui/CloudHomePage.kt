@@ -14,8 +14,10 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -113,10 +115,8 @@ internal fun CloudHomePage(
             model.loadCloudRecommendedSingles(refresh > 0, previous)
         }
     }
-    LaunchedEffect(user?.userId) {
-        if (user != null && model.roamingPreviewSong == null) {
-            model.refreshRoamingPreview()
-        }
+    LaunchedEffect(user?.userId, homeRefresh) {
+        if (user != null) model.refreshRadioPreviews()
     }
     val recommendedKeys = remember(singles.tracks) { singles.tracks.mapTo(hashSetOf()) { it.key } }
     val recentDisplaySongs = remember(recentSongs, recommendedKeys) {
@@ -180,9 +180,7 @@ internal fun CloudHomePage(
                                 HomeSectionHeader(tr("today_for_you", "今日精选"))
                             }
                         }
-                        LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            spotlightItems(spotlightCards, activeBannerTheme, isBlurBg)
-                        }
+                        SpotlightCardRow(spotlightCards, rowContentPadding, activeBannerTheme, isBlurBg)
                     }
                 }
                 "singles" -> item("singles") {
@@ -434,9 +432,7 @@ internal fun QqHomePage(
                                 HomeSectionHeader(tr("today_for_you", "今日精选"))
                             }
                         }
-                        LazyRow(contentPadding = rowContentPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            spotlightItems(spotlightCards, activeBannerTheme, isBlurBg)
-                        }
+                        SpotlightCardRow(spotlightCards, rowContentPadding, activeBannerTheme, isBlurBg)
                     }
                 }
                 "singles" -> if (singles != null) item("qq_singles") {
@@ -568,10 +564,11 @@ internal fun HomeSectionHeader(
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit = {},
 ) {
+    val (sourceModifier, seamlessClick) = if (arrow) rememberSeamlessClick(cornerRadius = 16.dp, onClick = onClick) else Modifier to onClick
     if (LocalAppUiStyle.current == AppUiStyle.ONE) {
         val palette = rememberActiveOneUiPalette()
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = onClick).padding(vertical = 2.dp),
+            Modifier.fillMaxWidth().then(sourceModifier).padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = seamlessClick).padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -584,7 +581,7 @@ internal fun HomeSectionHeader(
     if (LocalAppUiStyle.current == AppUiStyle.MATERIAL) {
         val scheme = rememberActiveExpressiveScheme()
         Row(
-            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = onClick).padding(vertical = 2.dp),
+            Modifier.fillMaxWidth().then(sourceModifier).padding(top = 4.dp, bottom = 2.dp).clip(RoundedCornerShape(14.dp)).clickable(enabled = arrow, onClick = seamlessClick).padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -600,7 +597,7 @@ internal fun HomeSectionHeader(
         return
     }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp).clickable(enabled = arrow, onClick = onClick),
+        Modifier.fillMaxWidth().then(sourceModifier).padding(vertical = 2.dp).clickable(enabled = arrow, onClick = seamlessClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -612,11 +609,16 @@ internal fun HomeSectionHeader(
 
 @Composable
 internal fun CloudRecommendedPage(model: AuraViewModel, padding: PaddingValues) {
+    LaunchedEffect(model.account?.userId) { model.refreshCloudHome() }
     LazyColumn(pageContentModifier(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text(tr("recommended_playlists", "推荐歌单"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold) }
         items(model.cloudRecommendedPlaylists.filter { it.section == "recommended" }, key = { "recommended-${it.id}" }) { item ->
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(MiuixTheme.colorScheme.surfaceContainer).clickable { model.openCloudHomeItem(item) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val cardColor = MiuixTheme.colorScheme.surfaceContainer
+            val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 16.dp, containerColor = cardColor) {
+                model.openCloudHomeItem(item)
+            }
+            Row(Modifier.fillMaxWidth().then(sourceModifier).clip(RoundedCornerShape(16.dp))
+                .background(cardColor).clickable(onClick = seamlessClick).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(item.artwork, Modifier.size(64.dp), cornerRadius = 12.dp)
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -643,6 +645,37 @@ private fun androidx.compose.foundation.lazy.LazyListScope.spotlightItems(
     isBlurBg: Boolean,
 ) {
     items(cards, key = { it.key }) { card -> CloudSpotlightTile(card, bannerTheme, isBlurBg) }
+}
+
+@Composable
+private fun SpotlightCardRow(
+    cards: List<CloudSpotlightCard>,
+    contentPadding: PaddingValues,
+    bannerTheme: HomeBannerTheme?,
+    isBlurBg: Boolean,
+) {
+    val state = rememberLazyListState()
+    KeepLazyRowAtStartOnPrepend(state, cards.firstOrNull()?.key)
+    LazyRow(
+        state = state,
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        spotlightItems(cards, bannerTheme, isBlurBg)
+    }
+}
+
+@Composable
+private fun KeepLazyRowAtStartOnPrepend(state: LazyListState, firstKey: Any?) {
+    val previousFirstKey = remember { arrayOf(firstKey) }
+    if (firstKey != previousFirstKey[0]) {
+        val keepStart = previousFirstKey[0] != null &&
+            state.firstVisibleItemIndex == 0 &&
+            state.firstVisibleItemScrollOffset == 0 &&
+            !state.isScrollInProgress
+        previousFirstKey[0] = firstKey
+        if (keepStart) state.requestScrollToItem(0)
+    }
 }
 
 @Composable
@@ -699,23 +732,35 @@ private fun rememberSpotlightCards(
     val todayLabel = tr("today_for_you", "今日精选")
     val neteaseLabel = tr("netease", "网易云音乐")
     val dailySongs = model.cloudDailySongs
-    val hasDailyFeature = feature.any { it.section == "daily" }
+    val dailyFeatures = feature.filter { it.section == "daily" }
+    val hasDailyFeature = dailyFeatures.isNotEmpty()
+    val waitingForDaily = loggedIn && !hasDailyFeature && dailySongs.isEmpty() &&
+        !model.cloudHomeFailed && (model.cloudHomeLoading || model.cloudRecommendedPlaylists.isEmpty())
 
     return buildList {
-        if (!hasDailyFeature && loggedIn && dailySongs.isNotEmpty()) {
+        if (!hasDailyFeature && loggedIn && (dailySongs.isNotEmpty() || waitingForDaily)) {
             val artwork = dailySongs.firstOrNull { it.artwork.isNotBlank() }?.artwork.orEmpty()
             add(
                 CloudSpotlightCard(
-                    key = "daily-songs",
+                    key = "daily",
                     eyebrow = todayLabel,
                     title = dailyLabel,
                     artwork = artwork,
-                    onOpen = { model.openCollection(MusicCollection("cloud:daily", dailyLabel, "", dailySongs, artwork)) },
-                    onPlay = { model.play(dailySongs, 0) },
+                    onOpen = {
+                        if (dailySongs.isNotEmpty()) {
+                            model.openCollection(MusicCollection("cloud:daily", dailyLabel, "", dailySongs, artwork))
+                        } else {
+                            model.refreshCloudHome(force = true)
+                        }
+                    },
+                    onPlay = {
+                        if (dailySongs.isNotEmpty()) model.play(dailySongs, 0)
+                        else model.refreshCloudHome(force = true)
+                    },
                 )
             )
         }
-        feature.filter { it.section == "daily" }.take(2).forEach { card ->
+        dailyFeatures.take(2).forEachIndexed { index, card ->
             val normalizedTitle = if (card.title.contains("每日推荐") || card.title.equals("Daily 30", ignoreCase = true)) {
                 dailyLabel
             } else {
@@ -723,7 +768,7 @@ private fun rememberSpotlightCards(
             }
             add(
                 CloudSpotlightCard(
-                    key = "daily-${card.id}",
+                    key = if (index == 0) "daily" else "daily-${card.id}",
                     eyebrow = todayLabel,
                     title = normalizedTitle,
                     artwork = card.artwork,
@@ -732,18 +777,18 @@ private fun rememberSpotlightCards(
                 )
             )
         }
-        val roamingSong = model.roamingPreviewSong
-        if (loggedIn && roamingSong != null) {
-            add(
+        if (loggedIn) {
+            fun radioCard(key: String, label: String, song: Song?, play: () -> Unit) =
                 CloudSpotlightCard(
-                    key = "roaming-mode",
-                    eyebrow = tr("roaming_mode", "漫游模式"),
-                    title = roamingSong.title,
-                    artwork = roamingSong.artwork,
-                    onOpen = { model.startRoamingMode() },
-                    onPlay = { model.startRoamingMode() },
+                    key = key,
+                    eyebrow = if (song == null) neteaseLabel else label,
+                    title = song?.title ?: label,
+                    artwork = song?.artwork.orEmpty(),
+                    onOpen = play,
+                    onPlay = play,
                 )
-            )
+            add(radioCard("roaming-mode", tr("roaming_mode", "漫游模式"), model.roamingPreviewSong, model::startRoamingMode))
+            add(radioCard("personal-fm", tr("personal_fm", "私人 FM"), model.personalFmPreviewSong, model::startPersonalFm))
         }
         radar.take(6).forEach { card ->
             add(
@@ -857,7 +902,8 @@ private fun CloudSpotlightTile(
 
 @Composable
 private fun CloudFeatureCard(title: String, artwork: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.height(174.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)) {
+    val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 18.dp, onClick = onClick)
+    Box(modifier.then(sourceModifier).height(174.dp).clip(RoundedCornerShape(18.dp)).clickable(onClick = seamlessClick)) {
         Artwork(artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp, adaptIrregular = false)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = .78f)))))
         Text(title, Modifier.align(Alignment.BottomStart).padding(13.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -872,7 +918,10 @@ private fun CloudHomeItemRow(
 ) {
     LazyRow(contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(15.dp)) {
         items(items, key = { "home-${it.kind}-${it.id}" }) { item ->
-            Column(Modifier.width(124.dp).clickable { model.openCloudHomeItem(item) }) {
+            val (sourceModifier, seamlessClick) = rememberSeamlessClick(cornerRadius = 14.dp) {
+                model.openCloudHomeItem(item)
+            }
+            Column(Modifier.width(124.dp).then(sourceModifier).clickable(onClick = seamlessClick)) {
                 Artwork(item.artwork, Modifier.fillMaxWidth().aspectRatio(1f))
                 Text(item.title, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MiuixTheme.textStyles.body2)
                 if (item.subtitle.isNotBlank()) Text(item.subtitle, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1238,10 +1287,7 @@ private fun lerpFloat(start: Float, end: Float, fraction: Float): Float = start 
 @Composable
 internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modifier) {
     val surfaceColor = MiuixTheme.colorScheme.surfaceContainerHigh
-    val tagBackdrop = rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    val tagBackdrop = rememberAuraLayerBackdrop(surfaceColor)
     Box(
         modifier
             .clip(RoundedCornerShape(18.dp))
@@ -1249,7 +1295,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
     ) {
         val badge = item.section.takeIf { it.isNotBlank() }
         val showTitleLine = item.title.isNotBlank() && item.title != badge && item.title.length > 8
-        Box(Modifier.fillMaxSize().layerBackdrop(tagBackdrop)) {
+        Box(Modifier.fillMaxSize().auraLayerBackdrop(tagBackdrop)) {
             Artwork(item.artwork, Modifier.fillMaxSize(), cornerRadius = 18.dp)
             if (showTitleLine) {
                 Box(
@@ -1278,7 +1324,7 @@ internal fun CloudHomeBannerCard(item: CloudHomeItem, modifier: Modifier = Modif
             val tagShape = RoundedCornerShape(999.dp)
             val tagBgModifier = if (LocalAdvancedMaterialEnabled.current) {
                 Modifier.drawAppGlassPlainBackdrop(
-                    backdrop = tagBackdrop,
+                    backdrop = tagBackdrop.backdrop,
                     shape = { tagShape },
                     effects = {
                         vibrancy()

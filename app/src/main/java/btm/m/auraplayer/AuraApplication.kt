@@ -1,11 +1,8 @@
 package btm.m.auraplayer
 
 import android.app.Application
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.util.Log
 import btm.m.auraplayer.data.*
 import btm.m.auraplayer.ui.I18n
 import coil3.ImageLoader
@@ -16,6 +13,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import okio.Path.Companion.toOkioPath
 
 class AuraApplication : Application(), SingletonImageLoader.Factory {
+    internal val launcherShortcuts by lazy { LauncherShortcuts(this) { !settings.value.cloudDisabled } }
+    private lateinit var launcherIconController: LauncherIconController
     internal val globalMaterial by lazy { btm.m.auraplayer.ui.GlobalMaterialStore(this) }
     internal val hdrCoverDatabase by lazy { HdrCoverDatabase(this) }
 
@@ -31,6 +30,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var llmTranslation: btm.m.auraplayer.lyrics.LlmTranslationSettings; private set
     lateinit var rearPrivilege: btm.m.auraplayer.rear.RearScreenPrivilegeManager; private set
     lateinit var effects: btm.m.auraplayer.audio.EffectsStore; private set
+    internal val ambientSoundscape by lazy { btm.m.auraplayer.audio.AmbientSoundscapeEngine(this) }
     lateinit var auraSing: btm.m.auraplayer.sing.AuraSingEngine; private set
     lateinit var auraMix: btm.m.auraplayer.auramix.AuraMixSettings; private set
     lateinit var settings: AuraSettings; private set
@@ -39,6 +39,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var workshop: WorkshopStore; private set
     lateinit var cutoutRingController: btm.m.auraplayer.ui.CutoutRingOverlayController; private set
     lateinit var lyricLibrary: btm.m.auraplayer.lyrics.LyricLibraryStore; private set
+    lateinit var lyricFonts: btm.m.auraplayer.lyrics.LyricFontStore; private set
     lateinit var lyricsRepository: btm.m.auraplayer.lyrics.LyricsRepository; private set
     lateinit var floatingLyrics: FloatingLyricsSettings; private set
     lateinit var floatingLyricsController: btm.m.auraplayer.ui.FloatingLyricsOverlayController; private set
@@ -47,9 +48,12 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     lateinit var hyperIslandLyricsController: btm.m.auraplayer.playback.HyperIslandLyricsController; private set
     internal lateinit var navigationMaterial: btm.m.auraplayer.ui.navigation.NavigationMaterialStore; private set
     lateinit var history: LibraryHistory; private set
+    lateinit var neteaseFavorites: NeteaseFavoriteStore; private set
     lateinit var lyricBookmarks: LyricBookmarkStore; private set
+    lateinit var lyricOffsets: btm.m.auraplayer.lyrics.LyricOffsetStore; private set
     lateinit var neteaseListenStore: NeteaseListenStore; private set
     lateinit var listeningProfileStore: ListeningProfileStore; private set
+    internal lateinit var listenBrainz: ListenBrainzSettings; private set
     lateinit var session: SecureSession; private set
     lateinit var api: NeteaseApi; private set
     lateinit var qq: QqMusicApi; private set
@@ -63,8 +67,14 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         AppLogManager.installCrashHandler(this)
+        UiVisualCacheStore.warmAsync(this)
         settings = AuraSettings(this)
-        applyLauncherIconMode(settings.value.launcherIconMode, resources.configuration)
+        launcherIconController = LauncherIconController(
+            app = this,
+            modeProvider = { settings.value.launcherIconMode },
+            onAliasesChanged = { launcherShortcuts.refresh() },
+        )
+        launcherIconController.onApplicationCreated(settings.value.launcherIconMode, resources.configuration)
         navigationMaterial = btm.m.auraplayer.ui.navigation.NavigationMaterialStore(this)
         nowPlaying = btm.m.auraplayer.playback.NowPlayingSettings(this)
         rearScreen = btm.m.auraplayer.rear.RearScreenSettings(this)
@@ -75,15 +85,18 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         auraSing = btm.m.auraplayer.sing.AuraSingEngine(this)
         auraMix = btm.m.auraplayer.auramix.AuraMixSettings(this)
         history = LibraryHistory(this)
+        neteaseFavorites = NeteaseFavoriteStore(this)
         lyricBookmarks = LyricBookmarkStore(this)
+        lyricOffsets = btm.m.auraplayer.lyrics.LyricOffsetStore(this)
         neteaseListenStore = NeteaseListenStore(this)
         listeningProfileStore = ListeningProfileStore(this)
+        listenBrainz = ListenBrainzSettings(this)
         session = SecureSession(this)
         accountsState = MultiAccountStateCodec.decode(session.read())
         cookie = accountsState.activeCookie
         endpoint = getSharedPreferences("aura.cloud", MODE_PRIVATE).getString("endpoint", "").orEmpty()
         val sharedMetadataCache = CloudMetadataCache(cacheDir.resolve("cloud-metadata"))
-        api = NeteaseApi({ endpoint }, { cookie }, metadataCache = sharedMetadataCache)
+        api = NeteaseApi({ endpoint }, { cookie }, metadataCache = sharedMetadataCache, deviceName = ::resolveScrobbleDeviceName)
         getSharedPreferences("aura.cloud", MODE_PRIVATE).let {
             qqEndpoint = it.getString("qqEndpoint", "").orEmpty(); qqUin = it.getString("qqUin", "").orEmpty()
         }
@@ -105,6 +118,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         workshop.reapplyRuntimeOverlays()
         cutoutRingController = btm.m.auraplayer.ui.CutoutRingOverlayController(this, cutoutRing)
         lyricLibrary = btm.m.auraplayer.lyrics.LyricLibraryStore(this)
+        lyricFonts = btm.m.auraplayer.lyrics.LyricFontStore(this)
         lyricsRepository = btm.m.auraplayer.lyrics.LyricsRepository(
             context = this,
             llmConfigProvider = { llmTranslation.current },
@@ -118,6 +132,9 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
                         WorkshopClient.sourceLyricsBlocking(source, workshop.getSourceCredentials(id), song)
                     }
                 }
+            },
+            aiWordLyricsProvider = {
+                btm.m.auraplayer.playback.PlaybackPreferences(this).aiWordLyrics
             },
         )
         floatingLyrics = FloatingLyricsSettings(this)
@@ -134,9 +151,7 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (settings.value.launcherIconMode == LauncherIconMode.SYSTEM) {
-            applyLauncherIconMode(LauncherIconMode.SYSTEM, newConfig)
-        }
+        launcherIconController.onConfigurationChanged(newConfig)
         cutoutRingController.onConfigurationChanged()
         floatingLyricsController.onConfigurationChanged()
         if (btm.m.auraplayer.widget.WidgetUpdateCoordinator.hasActiveWidgets(this)) {
@@ -145,30 +160,10 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
     }
 
     internal fun setLauncherIconMode(mode: LauncherIconMode): Boolean {
-        if (!applyLauncherIconMode(mode, resources.configuration)) return false
+        val appliedOrScheduled = launcherIconController.onModeChanged(mode, resources.configuration)
+        if (!appliedOrScheduled) return false
         settings.update { it.copy(launcherIconMode = mode) }
         return true
-    }
-
-    private fun applyLauncherIconMode(mode: LauncherIconMode, configuration: Configuration): Boolean {
-        val systemDark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val useDarkIcon = mode.usesDarkIcon(systemDark)
-        val enabled = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        val disabled = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        // Give the launcher the same fixed icon for both manual and system-driven selection.
-        val aliases = listOf(
-            "LauncherLight" to if (useDarkIcon) disabled else enabled,
-            "LauncherDark" to if (useDarkIcon) enabled else disabled,
-        )
-        return runCatching {
-            val pm = packageManager
-            val changes = aliases.mapNotNull { (alias, state) ->
-                val component = ComponentName(packageName, "${MainActivity::class.java.packageName}.$alias")
-                if (pm.getComponentEnabledSetting(component) == state) null
-                else PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
-            }
-            if (changes.isNotEmpty()) pm.setComponentEnabledSettings(changes)
-        }.onFailure { Log.w("AuraLauncherIcon", "Could not apply launcher icon mode $mode", it) }.isSuccess
     }
 
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
@@ -178,14 +173,18 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
             add(LocalAudioArtworkFetcher.Factory(context))
             add(LocalArtworkThumbnail.Factory { localArtworkThumbnailCache })
         }
-        .memoryCache { MemoryCache.Builder().maxSizePercent(context, .15).build() }
-        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(256L * 1024 * 1024).build() }
+        .memoryCache { MemoryCache.Builder().maxSizePercent(context, .20).build() }
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("artwork").toOkioPath()).maxSizeBytes(384L * 1024 * 1024).build() }
         .build()
     private fun persistAccounts(next: MultiAccountState) {
+        val previousUserId = accountsState.activeAccount?.userId
         accountsState = next
         cookie = next.activeCookie
         val encoded = MultiAccountStateCodec.encode(next)
         if (encoded.isEmpty()) session.clear() else session.save(encoded)
+        if (next.activeAccount?.userId != previousUserId) {
+            neteaseFavorites.clear()
+        }
     }
     fun savedAccounts(): List<StoredCloudAccount> = accountsState.accounts
     fun activeStoredAccount(): StoredCloudAccount? = accountsState.activeAccount
@@ -263,5 +262,20 @@ class AuraApplication : Application(), SingletonImageLoader.Factory {
         if (endpoint != normalized) clearCookie()
         endpoint = normalized
         getSharedPreferences("aura.cloud", MODE_PRIVATE).edit().putString("endpoint", normalized).apply()
+    }
+
+    private fun resolveScrobbleDeviceName(): String {
+        val globalName = runCatching {
+            android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        }.getOrNull()?.trim().orEmpty()
+        if (globalName.isNotEmpty()) return NeteaseNcblClient.sanitizeDeviceName(globalName)
+        val manufacturer = android.os.Build.MANUFACTURER.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        val combined = when {
+            model.isEmpty() -> manufacturer
+            manufacturer.isEmpty() || model.startsWith(manufacturer, ignoreCase = true) -> model
+            else -> "$manufacturer $model"
+        }
+        return NeteaseNcblClient.sanitizeDeviceName(combined)
     }
 }

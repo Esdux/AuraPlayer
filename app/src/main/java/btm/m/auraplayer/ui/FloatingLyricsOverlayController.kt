@@ -291,6 +291,13 @@ class FloatingLyricsOverlayController(
                 refreshRenderState()
             }
         }
+        scope.launch {
+            app.lyricFonts.revision.drop(1).collect {
+                overlayView?.updateTypeface(app.lyricFonts.resolveActiveFloatingTypeface())
+                updateOverlayGeometry(force = true)
+                refreshRenderState()
+            }
+        }
     }
 
     fun isEffectivelyActive(): Boolean =
@@ -359,6 +366,11 @@ class FloatingLyricsOverlayController(
         if (store.state.value.enabled || previewActive) {
             mainHandler.post { refreshRenderState() }
         }
+    }
+
+    fun notifyAiWordLyricsChanged() {
+        currentLyricSongKey = null
+        mainHandler.post { refreshRenderState() }
     }
 
     /** Called when the user taps the injected "词" button in Android SystemUI media controls. */
@@ -480,7 +492,9 @@ class FloatingLyricsOverlayController(
             } else app
             val themedCtx = ContextThemeWrapper(baseCtx, android.R.style.Theme_Translucent_NoTitleBar)
             val wm = baseCtx.getSystemService(WindowManager::class.java) ?: return
-            val view = FloatingLyricsOverlayView(themedCtx, viewCallbacks)
+            val view = FloatingLyricsOverlayView(themedCtx, viewCallbacks).apply {
+                updateTypeface(app.lyricFonts.resolveActiveFloatingTypeface())
+            }
             val showControlsSlot = !config.locked && lastAppliedControlsSlot
             val windowWidth = computeWindowWidthPx(wm)
             val windowHeight = view.computeDesiredWindowHeightPx(config, showControlsSlot)
@@ -739,7 +753,10 @@ class FloatingLyricsOverlayController(
             return
         }
 
-        val posMs = playback?.positionMs ?: 0L
+        val posMs = btm.m.auraplayer.lyrics.lyricLookupPositionMs(
+            playback?.positionMs ?: 0L,
+            app.lyricOffsets.offsetMs(song?.key),
+        )
         val posInt = posMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val lines = currentLyrics
 
@@ -804,6 +821,7 @@ class FloatingLyricsOverlayController(
             )
         }
 
+        view.updateTypeface(app.lyricFonts.resolveActiveFloatingTypeface())
         view.updateState(config, state)
     }
 

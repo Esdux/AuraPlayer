@@ -418,7 +418,7 @@ private fun AnimatedPlayerLyricBackdrop(
     PlayerLyricThemeBackdrop(
         theme = config.lyricTheme,
         blend = blend,
-        phase = phase,
+        phaseProvider = { phase },
         palette = palette,
         spatialTilt = spatialTilt,
         tokyoSceneTime = config.tokyoSceneTime,

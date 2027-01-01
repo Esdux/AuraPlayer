@@ -174,6 +174,10 @@ internal fun OneUiPlayerProgressSlider(
 
     val displayed = if (dragging) dragFraction else valueState
 
+    LaunchedEffect(enabled) {
+        if (!enabled) dragging = false
+    }
+
     Canvas(
         modifier = modifier.rainContact(track = trackThickness).playerScrubGesture(
             enabled = enabled,
@@ -189,7 +193,7 @@ internal fun OneUiPlayerProgressSlider(
                 dragFraction = next
                 onChangeState(next)
             },
-            onFinished = onFinishedState,
+            onFinished = { onFinishedState() },
         ),
     ) {
         val trackPx = trackThickness.toPx().coerceAtMost(size.height * 0.7f)
@@ -412,8 +416,11 @@ internal fun OneUiPlayerVolumeSlider(
             delay(300)
         }
     }
-    val displayedValue = if (usbActive) (if (dragging) value else effectsState.usbVolume) else value
-    val sliderEnabled = usbActive || !manager.isVolumeFixed
+    val isUsbFixedMax = usbActive && effectsState.usbVolumeMode == btm.m.auraplayer.audio.usb.UsbVolumeMode.FIXED_MAX
+    val displayedValue = if (usbActive) {
+        if (isUsbFixedMax) 1f else if (dragging) value else effectsState.usbVolume
+    } else value
+    val sliderEnabled = if (usbActive) !isUsbFixedMax else !manager.isVolumeFixed
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(

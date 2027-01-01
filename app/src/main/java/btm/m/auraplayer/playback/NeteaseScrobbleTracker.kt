@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Tracks actual listening time inside [PlaybackService], persists Aura Player's local
@@ -51,6 +53,7 @@ internal class NeteaseScrobbleTracker(
     }
 
     private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val uploadMutex = Mutex()
     private var active: ActiveTrack? = null
     private var lastPositionMs: Long = 0L
 
@@ -189,23 +192,27 @@ internal class NeteaseScrobbleTracker(
                 else -> session.songId
             }
 
-            val ok = runCatching {
-                app.api.scrobble(
-                    songId = session.songId,
-                    sourceId = effectiveSourceId,
-                    playedSec = playedSec,
-                    totalSec = effectiveTotalSec,
-                    title = session.title,
-                    artist = session.artist,
-                    bitrateKbps = bitrateKbps,
-                    level = level,
-                    mode = settings.neteaseScrobbleMode,
-                )
-            }.onFailure { err ->
-                Log.w(TAG, "NetEase scrobble failed for song ${session.songId}", err)
-            }.getOrDefault(false)
+            val ok = uploadMutex.withLock {
+                runCatching {
+                    app.api.scrobble(
+                        songId = session.songId,
+                        sourceId = effectiveSourceId,
+                        playedSec = playedSec,
+                        totalSec = effectiveTotalSec,
+                        title = session.title,
+                        artist = session.artist,
+                        bitrateKbps = bitrateKbps,
+                        level = level,
+                        mode = settings.neteaseScrobbleMode,
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "NetEase scrobble failed for song ${session.songId}", err)
+                }.getOrDefault(false)
+            }
             if (ok && recordId != null) {
                 app.neteaseListenStore.markSynced(recordId)
+            } else {
+                Log.w(TAG, "NetEase scrobble rejected for song ${session.songId}")
             }
         }
     }

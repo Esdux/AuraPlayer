@@ -20,6 +20,7 @@ data class ResolvedLyrics(
     val primaryLines: List<LyricLine>,
     val llmLines: List<LyricLine>? = null,
     val networkLines: List<LyricLine>? = null,
+    val nativeWordTiming: Boolean = AiWordLyrics.hasNativeWordTiming(primaryLines),
 ) {
     val hasDualTranslationSources: Boolean
         get() = llmLines != null &&
@@ -44,6 +45,7 @@ class LyricsRepository(
     private val lyricLibraryProvider: () -> LyricLibraryStore? = { null },
     private val preferLyricLibraryProvider: () -> Boolean = { true },
     private val workshopLyricsProvider: (Song) -> String? = { null },
+    private val aiWordLyricsProvider: () -> Boolean = { false },
 ) {
     private val cache = object : LinkedHashMap<String, ResolvedLyrics>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ResolvedLyrics>) = size > 24
@@ -51,6 +53,7 @@ class LyricsRepository(
     /** 主歌词来源按歌曲保存；内存缓存命中时一并恢复，避免摘要沿用上一首的来源。 */
     private val primaryBySong = HashMap<String, PrimaryInfo>()
     private val diskCacheDir by lazy { context.cacheDir.resolve("cloud-lyrics") }
+    private val aiWordEngine by lazy { AiWordLyricEngine(context) }
     private data class Answer(val rank: Int, val lines: List<LyricLine>)
     private data class PrimaryInfo(val source: String, val score: Int, val format: String)
     private data class UpgradeSettings(val enabled: Boolean, val priority: List<LyricFormat>)
@@ -143,7 +146,7 @@ class LyricsRepository(
                 entry
             }
         }
-        if (cached != null) { emit(cached); return@flow }
+        if (cached != null) { emitResolved(song, cached, computeAi = true); return@flow }
         // 手动匹配过的那首：覆盖表里指定的来源与 ID 优先，取不到才落回下面的自动竞速。
         val manual = withContext(Dispatchers.IO) { ManualLyricOverrideStore.of(context).get(song.key) }
         if (manual != null) {
@@ -153,7 +156,7 @@ class LyricsRepository(
                 val resolved = ResolvedLyrics(primaryLines = manualLines)
                 updateResolvedLyrics(song.key, resolved)
                 if (song.cloud) withContext(Dispatchers.IO) { writeDiskLyrics(song.key, manualLines) }
-                emit(resolved)
+                emitResolved(song, resolved, computeAi = true)
                 return@flow
             }
         }
@@ -218,7 +221,7 @@ class LyricsRepository(
                     withContext(Dispatchers.IO) { writeDiskLyrics(song.key, own) }
                 }
             }
-            emit(resolved)
+            emitResolved(song, resolved, computeAi = false)
         }
         // 主歌词定型后才补译文：缺译文才去其他平台借一份按时间轴对齐搬过来（默认开启，失败静默）。
         // 一次播放只借一次；结果写回 cache，下一次直接命中有译文的版本。
@@ -254,6 +257,7 @@ class LyricsRepository(
                 }
             }
             mergeTranslation()
+            emitResolved(song, computeAi = true)
             return@flow
         }
         // Same race and 400ms database grace as LyricSource.race; rich ID sources do not
@@ -451,6 +455,40 @@ class LyricsRepository(
         }
         mergeTranslation()
         publish(persistCloud = own.isNotEmpty() && !ownFromLocal)
+        emitResolved(song, computeAi = true)
+    }
+
+    internal suspend fun applyAiWordLyrics(song: Song, resolved: ResolvedLyrics): ResolvedLyrics {
+        if (!aiWordLyricsProvider() || resolved.nativeWordTiming || resolved.primaryLines.isEmpty()) return resolved
+        val cached = aiWordEngine.cached(song, resolved.primaryLines)
+        val enhanced = when {
+            cached != null -> cached
+            AiWordLyrics.hasNativeWordTiming(resolved.primaryLines) -> resolved.primaryLines
+            else -> aiWordEngine.enhance(song, resolved.primaryLines)
+        }
+        return if (!AiWordLyrics.hasNativeWordTiming(enhanced)) resolved
+        else aiWordEngine.enhanceResolved(resolved, enhanced)
+    }
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<ResolvedLyrics>.emitResolved(
+        song: Song,
+        resolved: ResolvedLyrics? = synchronized(cache) { cache[song.key] },
+        computeAi: Boolean,
+    ) {
+        val current = resolved ?: return
+        if (!aiWordLyricsProvider() || current.nativeWordTiming || current.primaryLines.isEmpty()) {
+            emit(current)
+            return
+        }
+        val cached = aiWordEngine.cached(song, current.primaryLines)
+        if (cached != null) {
+            emit(aiWordEngine.enhanceResolved(current, cached))
+            return
+        }
+        emit(current)
+        if (!computeAi) return
+        val enhanced = applyAiWordLyrics(song, current)
+        if (enhanced !== current && AiWordLyrics.hasNativeWordTiming(enhanced.primaryLines)) emit(enhanced)
     }
 
     private fun diskCacheFile(songKey: String): File {

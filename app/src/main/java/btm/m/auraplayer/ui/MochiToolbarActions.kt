@@ -63,6 +63,7 @@ internal val MochiToolbarGroupTitleInset = 104.dp
 internal data class ToolbarAction(
     val icon: ImageVector,
     val label: String,
+    val texture: String? = null,
     val onClick: () -> Unit,
 )
 
@@ -86,9 +87,12 @@ internal fun MochiToolbarActionGroup(first: ToolbarAction, second: ToolbarAction
     AuraMochiTheme {
         val backdrop = toolbarMaterialBackdrop(LocalToolbarBackdrop.current)
         val tint = MochiTheme.colorScheme.onSurface
+        val fill = toolbarButtonColor()
+        val (firstSource, firstClick) = rememberSeamlessClick(cornerRadius = 22.dp, squircle = false, containerColor = fill, onClick = first.onClick)
+        val (secondSource, secondClick) = rememberSeamlessClick(cornerRadius = 22.dp, squircle = false, containerColor = fill, onClick = second.onClick)
         ToolbarGroup(backdrop) {
-            MochiBarGroupItem(onClick = first.onClick) { ToolbarIcon(first.icon, first.label, tint) }
-            MochiBarGroupItem(onClick = second.onClick) { ToolbarIcon(second.icon, second.label, tint) }
+            MochiBarGroupItem(onClick = firstClick, modifier = firstSource) { ToolbarIcon(first.icon, first.label, tint, texture = first.texture) }
+            MochiBarGroupItem(onClick = secondClick, modifier = secondSource) { ToolbarIcon(second.icon, second.label, tint, texture = second.texture) }
         }
     }
 }
@@ -98,18 +102,25 @@ internal fun MochiToolbarIconButton(
     icon: ImageVector,
     description: String,
     contentPadding: PaddingValues = PaddingValues(horizontal = 2.dp),
+    texture: String? = null,
     onClick: () -> Unit,
 ) {
     AuraMochiTheme {
         val backdrop = toolbarMaterialBackdrop(LocalToolbarBackdrop.current)
         val colors = MochiButtonDefaults.barColors()
-        MochiIconButton(
+        val (sourceModifier, seamlessClick) = rememberSeamlessClick(
+            cornerRadius = 22.dp,
+            squircle = false,
+            containerColor = toolbarButtonColor(),
             onClick = onClick,
-            modifier = Modifier.padding(contentPadding),
+        )
+        MochiIconButton(
+            onClick = seamlessClick,
+            modifier = Modifier.padding(contentPadding).then(sourceModifier),
             size = MochiButtonDefaults.BarItemSize,
             colors = colors.copy(container = Color.Transparent),
         ) {
-            ToolbarButtonFace(backdrop) { ToolbarIcon(icon, description, colors.content) }
+            ToolbarButtonFace(backdrop) { ToolbarIcon(icon, description, colors.content, texture = texture) }
         }
     }
 }
@@ -209,9 +220,15 @@ internal fun MochiToolbarMenu(
                                 ToolbarButtonFace(backdrop) { triggerIcon(ink) }
                             }
                         } else {
+                            val (companionSource, companionClick) = rememberSeamlessClick(
+                                cornerRadius = 22.dp,
+                                squircle = false,
+                                containerColor = toolbarButtonColor(),
+                                onClick = companion.onClick,
+                            )
                             ToolbarGroup(backdrop, modifier = Modifier) {
-                                MochiBarGroupItem(onClick = companion.onClick) {
-                                    ToolbarIcon(companion.icon, companion.label, ink)
+                                MochiBarGroupItem(onClick = companionClick, modifier = companionSource) {
+                                    ToolbarIcon(companion.icon, companion.label, ink, texture = companion.texture)
                                 }
                                 Box(menuGesture.size(MochiButtonDefaults.BarItemSize), contentAlignment = Alignment.Center) {
                                     triggerIcon(ink)
@@ -220,7 +237,7 @@ internal fun MochiToolbarMenu(
                         }
                     },
                 ) { index ->
-                    if (companion != null && index == 0) ToolbarIcon(companion.icon, null, ink)
+                    if (companion != null && index == 0) ToolbarIcon(companion.icon, null, ink, texture = companion.texture)
                     else triggerIcon(ink)
                 }
             }
@@ -249,6 +266,11 @@ private fun ToolbarGroup(
     ) {
         if (backdrop == null) {
             content()
+        } else if (usesMochiGlass()) {
+            Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize().toolbarSurface(backdrop, fill, recordForeground = false))
+                Row(verticalAlignment = Alignment.CenterVertically, content = content)
+            }
         } else {
             Row(Modifier.toolbarSurface(backdrop, fill), verticalAlignment = Alignment.CenterVertically, content = content)
         }
@@ -258,12 +280,20 @@ private fun ToolbarGroup(
 @Composable
 private fun ToolbarButtonFace(backdrop: Backdrop?, content: @Composable () -> Unit) {
     val fill = toolbarButtonColor()
-    val surface = Modifier.toolbarSurface(backdrop, fill)
-    Box(Modifier.size(MochiButtonDefaults.BarItemSize).then(surface), contentAlignment = Alignment.Center) { content() }
+    if (backdrop != null && usesMochiGlass()) {
+        Box(Modifier.size(MochiButtonDefaults.BarItemSize), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().toolbarSurface(backdrop, fill, recordForeground = false))
+            content()
+        }
+    } else {
+        val surface = Modifier.toolbarSurface(backdrop, fill)
+        Box(Modifier.size(MochiButtonDefaults.BarItemSize).then(surface), contentAlignment = Alignment.Center) { content() }
+    }
 }
 
 @Composable
-private fun ToolbarIcon(icon: ImageVector, description: String?, tint: Color, size: Dp = 22.dp) {
+private fun ToolbarIcon(icon: ImageVector, description: String?, tint: Color, size: Dp = 22.dp, texture: String? = null) {
+    if (texture != null && btm.m.auraplayer.ui.player.WorkshopTexture(texture, Modifier.size(size), description = description)) return
     Image(icon, description, Modifier.size(size), colorFilter = ColorFilter.tint(tint))
 }
 
@@ -280,15 +310,27 @@ private fun toolbarButtonOutline(): Color = MochiTheme.colorScheme.onSurface.cop
 private fun toolbarMaterialBackdrop(backdrop: Backdrop?): Backdrop? =
     backdrop.takeIf { LocalAdvancedMaterialEnabled.current && isRuntimeShaderSupported() }
 
+private val ToolbarPanelShadow = Shadow.Default.copy(radius = 8.dp, alpha = .13f)
+private val ToolbarButtonShadow = Shadow.Default.copy(radius = 3.dp, alpha = .13f)
+private val ToolbarPanelShadowProvider: () -> Shadow = { ToolbarPanelShadow }
+private val ToolbarButtonShadowProvider: () -> Shadow = { ToolbarButtonShadow }
+private val ToolbarGlassHighlight = toolbarGlassHighlight().copy(alpha = .48f)
+private val ToolbarGlassHighlightProvider: () -> com.kyant.backdrop.highlight.Highlight = { ToolbarGlassHighlight }
+
 @Composable
-internal fun Modifier.toolbarSurface(backdrop: Backdrop?, fill: Color, panelCorners: CornerSize? = null): Modifier {
+internal fun Modifier.toolbarSurface(
+    backdrop: Backdrop?,
+    fill: Color,
+    panelCorners: CornerSize? = null,
+    recordForeground: Boolean = true,
+): Modifier {
     val panel = panelCorners != null
     val shape: Shape = if (panelCorners == null) MochiCapsule else remember(panelCorners) {
         MochiRoundedRectangle(0.dp).copy(panelCorners, panelCorners, panelCorners, panelCorners)
     }
     if (backdrop == null) return background(fill, shape).mochiBorder(1.dp, toolbarButtonOutline(), shape)
-    val roundedShape = if (panelCorners == null) CircleShape else RoundedCornerShape(panelCorners)
-    val shadow = { Shadow.Default.copy(radius = if (panel) 8.dp else 3.dp, alpha = .13f) }
+    val roundedShape = if (panelCorners == null) CircleShape else remember(panelCorners) { RoundedCornerShape(panelCorners) }
+    val shadow = if (panel) ToolbarPanelShadowProvider else ToolbarButtonShadowProvider
     val parameters = globalMaterialParameters()
     return when {
         usesHyperGlass() -> if (panel) {
@@ -300,6 +342,7 @@ internal fun Modifier.toolbarSurface(backdrop: Backdrop?, fill: Color, panelCorn
             backdrop, shape, thick = panel,
             tint = fill.copy(alpha = if (panel) .33f else .14f),
             shadow = shadow,
+            recordForeground = recordForeground,
         ).hdrGlassHighlight({ shape }) { parameters.light(.48f) }
         usesSoftGlass() -> softGlassSurface(backdrop, roundedShape, fill = fill, thick = panel, shadow = shadow)
         else -> drawLiquidGlassBackdrop(
@@ -307,7 +350,7 @@ internal fun Modifier.toolbarSurface(backdrop: Backdrop?, fill: Color, panelCorn
             shape = { shape },
             thick = panel,
             shadow = shadow,
-            highlight = { toolbarGlassHighlight().copy(alpha = .48f) },
+            highlight = ToolbarGlassHighlightProvider,
             effects = {
                 vibrancy()
                 materialBlur((if (panel) 14.dp else 9.dp).toPx(), it)

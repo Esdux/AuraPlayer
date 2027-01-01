@@ -101,6 +101,9 @@ internal class FloatingLyricsOverlayView(
     private var outgoingSecondaryIsTranslation = false
     private var lineTransitionStartMs = 0L
     private var lineTransitionProgress = 1f
+    private var lastDrawnLineKey = ""
+    private var lastDrawnPosMs = 0L
+    private var lastDrawnSpeed = 1f
 
     // Touch & button state
     private var downRawX = 0f
@@ -192,6 +195,21 @@ internal class FloatingLyricsOverlayView(
             }
         }
         clipToOutline = true
+    }
+
+    private var customTypeface: Typeface? = null
+
+    fun updateTypeface(base: Typeface?) {
+        if (customTypeface === base) return
+        customTypeface = base
+        val resolved = base ?: Typeface.DEFAULT
+        val bold = Typeface.create(resolved, 700, false)
+        val medium = Typeface.create(resolved, 500, false)
+        primaryPaint.typeface = bold
+        primaryStrokePaint.typeface = bold
+        secondaryPaint.typeface = medium
+        secondaryStrokePaint.typeface = medium
+        invalidate()
     }
 
     fun computeDesiredWindowHeightPx(cfg: FloatingLyricsConfig, includeToolbarSlot: Boolean): Int {
@@ -379,9 +397,26 @@ internal class FloatingLyricsOverlayView(
     }
 
     private fun interpolatedPositionMs(): Long {
-        if (!target.isPlaying || target.positionAnchorElapsedMs <= 0L) return target.positionMs
-        val elapsed = (SystemClock.elapsedRealtime() - target.positionAnchorElapsedMs).coerceIn(0L, 10_000L)
-        return (target.positionMs + (elapsed * target.playbackSpeed).roundToInt()).coerceAtLeast(0L)
+        val raw = if (!target.isPlaying || target.positionAnchorElapsedMs <= 0L) {
+            target.positionMs
+        } else {
+            val elapsed = (SystemClock.elapsedRealtime() - target.positionAnchorElapsedMs).coerceIn(0L, 10_000L)
+            (target.positionMs + (elapsed * target.playbackSpeed).roundToInt()).coerceAtLeast(0L)
+        }
+        val clamped = if (
+            target.isPlaying &&
+            target.lineKey == lastDrawnLineKey &&
+            abs(target.playbackSpeed - lastDrawnSpeed) <= 0.001f &&
+            abs(raw - lastDrawnPosMs) <= 800L
+        ) {
+            max(raw, lastDrawnPosMs)
+        } else {
+            raw
+        }
+        lastDrawnLineKey = target.lineKey
+        lastDrawnPosMs = clamped
+        lastDrawnSpeed = target.playbackSpeed
+        return clamped
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

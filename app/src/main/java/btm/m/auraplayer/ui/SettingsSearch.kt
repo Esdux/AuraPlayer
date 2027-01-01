@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
+import btm.m.auraplayer.LAUNCHER_SHORTCUT_SETTINGS_ROUTE
 import btm.m.auraplayer.data.AppGlassMaterial
 import btm.m.auraplayer.data.Appearance
 import btm.m.auraplayer.data.CutoutRingConfig
@@ -136,6 +137,7 @@ internal enum class InlineSettingKey {
     NAVIGATION_LABELS,
     PREDICTIVE_BACK,
     BACK_MAXIMUM,
+    SEAMLESS_TRANSITIONS,
     ADAPT_IRREGULAR_COVERS,
     BOTTOM_NAVIGATION_CONTENT,
     DISABLE_CLOUD,
@@ -213,8 +215,10 @@ internal fun buildSettingsSearchEntries(
     llmState: LlmTranslationConfig,
     cutoutRingState: CutoutRingConfig,
     rearScreenSupported: Boolean,
+    bluetoothLyricsEnabled: Boolean = false,
 ): List<SettingsSearchEntry> {
     val appearance = tr("appearance", "外观")
+    val splashTitle = tr("splash_screen", "启动界面")
     val features = tr("features", "功能")
     val playback = tr("playback", "播放")
     val information = tr("information", "信息")
@@ -231,7 +235,9 @@ internal fun buildSettingsSearchEntries(
     val nowPlayingTitle = tr("now_playing_page", "正在播放界面")
     val lyricsTitle = tr("lyrics", "歌词")
     val lyricLibraryTitle = tr("lyric_library", "歌词库")
+    val lyricFontLibraryTitle = tr("lyric_font_library", "歌词字体库")
     val audioTitle = tr("audio_settings", "音频")
+    val scanTitle = tr("scan", "扫描")
     val cutoutRingTitle = tr("cutout_ring", "挖孔光环")
     val workshopTitle = tr("aura_workshop", "Aura 工坊")
     val rearScreenTitle = tr("rear_screen", "背屏")
@@ -276,6 +282,89 @@ internal fun buildSettingsSearchEntries(
                 target = SettingsSearchTarget.Route("appearance_settings"),
             ),
         )
+        add(
+            SettingsSearchEntry(
+                id = "splash_settings",
+                category = SettingsSearchCategory.APPEARANCE,
+                title = splashTitle,
+                summary = if (settings.splash.enabled) splashPresetLabel(settings.splash.preset) else null,
+                keywords = listOf(
+                    tr("splash_enable", "启用启动界面"),
+                    tr("splash_presets_title", "内置预设"),
+                    tr("splash_duration", "启动界面时长"),
+                    tr("splash_exit_transition", "退出动效"),
+                    tr("splash_custom_image", "自定义背景图片"),
+                    tr("splash_custom_tagline", "自定义标语"),
+                    "splash", "launch", "startup", "开屏", "启动页",
+                ),
+                target = SettingsSearchTarget.Route("splash_settings"),
+            ),
+        )
+        if (settings.splash.enabled) {
+            add(
+                SettingsSearchEntry(
+                    id = "splash_duration",
+                    category = SettingsSearchCategory.APPEARANCE,
+                    title = tr("splash_duration", "启动界面时长"),
+                    path = listOf(splashTitle),
+                    keywords = listOf(splashTitle, "duration", "time", "时长", "开屏"),
+                    target = SettingsSearchTarget.Route("splash_settings"),
+                ),
+            )
+            add(
+                SettingsSearchEntry(
+                    id = "splash_presets",
+                    category = SettingsSearchCategory.APPEARANCE,
+                    title = tr("splash_presets_title", "内置预设"),
+                    summary = splashPresetLabel(settings.splash.preset),
+                    path = listOf(splashTitle),
+                    keywords = listOf(
+                        splashTitle,
+                        tr("splash_preset_aura_flow", "流光极境"),
+                        tr("splash_preset_editorial", "极简画廊"),
+                        tr("splash_preset_vinyl", "黑胶律动"),
+                        tr("splash_preset_cover", "封面氛围"),
+                        tr("splash_preset_prism", "液态棱镜"),
+                        tr("splash_preset_poster", "自定义海报"),
+                        "preset", "splash",
+                    ),
+                    target = SettingsSearchTarget.Route("splash_settings"),
+                ),
+            )
+            add(
+                SettingsSearchEntry(
+                    id = "splash_background",
+                    category = SettingsSearchCategory.APPEARANCE,
+                    title = tr("splash_background_style", "背景样式"),
+                    path = listOf(splashTitle),
+                    keywords = listOf(
+                        splashTitle,
+                        tr("splash_custom_media", "自定义背景媒体"),
+                        tr("splash_live_photo_mode", "实况播放模式"),
+                        tr("splash_bg_aurora", "流光动态"),
+                        tr("splash_bg_track_cover", "正在播放封面"),
+                        "background", "wallpaper", "poster", "video", "live photo", "视频", "实况",
+                    ),
+                    target = SettingsSearchTarget.Route("splash_settings"),
+                ),
+            )
+            add(
+                SettingsSearchEntry(
+                    id = "splash_brand_copy",
+                    category = SettingsSearchCategory.APPEARANCE,
+                    title = tr("splash_group_brand", "品牌与文案"),
+                    path = listOf(splashTitle),
+                    keywords = listOf(
+                        splashTitle,
+                        tr("splash_custom_title", "自定义标题"),
+                        tr("splash_custom_tagline", "自定义标语"),
+                        tr("splash_layout_style", "画面排版"),
+                        "logo", "tagline", "slogan", "title",
+                    ),
+                    target = SettingsSearchTarget.Route("splash_settings"),
+                ),
+            )
+        }
         add(
             SettingsSearchEntry(
                 id = "theme",
@@ -393,7 +482,7 @@ internal fun buildSettingsSearchEntries(
                 title = tr("global_material_title", "全局材质参数调整"),
                 summary = glassMaterialSummary,
                 path = listOf(appearance, tr("appearance_theme_and_material", "主题与材质")),
-                keywords = listOf("glass", "blur", "refraction", "通透度", "模糊", "折射"),
+                keywords = listOf("glass", "blur", "refraction", "通透度", "模糊", "折射", "柔光玻璃", "折射率", "明度"),
                 target = SettingsSearchTarget.Route("global_material"),
             ),
         )
@@ -549,6 +638,17 @@ internal fun buildSettingsSearchEntries(
         )
         add(
             SettingsSearchEntry(
+                id = "seamless_transitions",
+                category = SettingsSearchCategory.APPEARANCE,
+                title = tr("seamless_transitions", "一镜到底无缝动画"),
+                summary = tr("seamless_transitions_summary", "为页面切换与展开启用连续容器形变、动态模糊与背景缩放"),
+                path = listOf(appearance, tr("appearance_gestures_and_display", "手势与显示")),
+                keywords = listOf(appearance, "seamless", "transition", "animation", "zoom", "blur", "scale", "mochi", "一镜到底", "无缝", "动画", "模糊", "缩放"),
+                target = SettingsSearchTarget.Route("appearance_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "adapt_irregular_covers",
                 category = SettingsSearchCategory.APPEARANCE,
                 title = tr("adapt_irregular_covers", "适配不规则封面"),
@@ -677,9 +777,9 @@ internal fun buildSettingsSearchEntries(
                 category = SettingsSearchCategory.PLAYBACK,
                 title = tr("blacklist", "黑名单"),
                 summary = tr("blacklist_summary", "媒体库中将会隐藏黑名单文件夹中的内容"),
-                path = listOf(audioTitle),
-                keywords = listOf(playback, localTitle, "folder", "hide", "屏蔽", "文件夹"),
-                target = SettingsSearchTarget.Route("audio_settings"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, localTitle, "folder", "hide", "屏蔽", "文件夹"),
+                target = SettingsSearchTarget.Route("scan_settings"),
             ),
         )
         add(
@@ -793,6 +893,7 @@ internal fun buildSettingsSearchEntries(
                 keywords = listOf(
                     playback,
                     lyricLibraryTitle,
+                    lyricFontLibraryTitle,
                     tr("prefer_lyric_library", "优先使用歌词库内歌词"),
                     tr("player_prefer_embedded_lyrics", "优先显示音频内置歌词"),
                     llmTitle,
@@ -807,7 +908,8 @@ internal fun buildSettingsSearchEntries(
                     tr("player_bg_lyric_scale", "翻译与发音缩放"),
                     tr("player_lyric_auto_upgrade", "自动升级歌词源"),
                     tr("player_lyric_format_priority", "格式优先级（长按拖动排序）"),
-                    "lyrics", "lrc", "ttml", "歌词库", "歌词",
+                    tr("lyric_offset", "歌词校准"),
+                    "lyrics", "lrc", "ttml", "歌词库", "歌词", "offset", "sync",
                 ),
                 target = SettingsSearchTarget.Route("lyrics_settings"),
             ),
@@ -875,6 +977,17 @@ internal fun buildSettingsSearchEntries(
         )
         add(
             SettingsSearchEntry(
+                id = "lyric_font_library",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = lyricFontLibraryTitle,
+                summary = tr("lyric_font_empty_hint", "支持 TTF、OTF、TTC 字体文件与 ZIP 字体包，实时应用于播放器、悬浮歌词与歌词阅读页。"),
+                path = listOf(lyricsTitle),
+                keywords = listOf(playback, lyricsTitle, "font", "ttf", "otf", "ttc", "typeface", "字体", "字体库", "歌词字体", "导入"),
+                target = SettingsSearchTarget.Route("lyric_font_library"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "prefer_embedded_lyrics",
                 category = SettingsSearchCategory.PLAYBACK,
                 title = tr("player_prefer_embedded_lyrics", "优先显示音频内置歌词"),
@@ -919,7 +1032,9 @@ internal fun buildSettingsSearchEntries(
                     tr("llm_language_group", "语言"),
                     tr("llm_prompt_group", "提示词"),
                     tr("llm_cache_group", "缓存"),
-                    "ai", "llm", "openai", "gemini", "translate", "歌词翻译", "模型", "prompt",
+                    tr("llm_cache_limit", "数量上限"),
+                    tr("llm_thinking_effort", "思考强度"),
+                    "ai", "llm", "openai", "gemini", "translate", "歌词翻译", "模型", "prompt", "缓存上限", "思考",
                 ),
                 target = SettingsSearchTarget.Route("llm_translation"),
             ),
@@ -1000,6 +1115,8 @@ internal fun buildSettingsSearchEntries(
                 title = nowPlayingTitle,
                 keywords = listOf(
                     playback,
+                    tr("player_group_theme_effects", "主题与效果"),
+                    tr("player_group_cover", "封面"),
                     tr("player_interface_theme", "界面主题"),
                     tr("player_glass_effect", "玻璃效果"),
                     tr("player_blur_amount", "模糊程度"),
@@ -1009,10 +1126,16 @@ internal fun buildSettingsSearchEntries(
                     tr("weather_place", "天气地点"), tr("weather_live", "实况"), "Open-Meteo",
                     tr("player_weather_sleet", "雨夹雪"),
                     tr("player_effect_rain", "降雨"), tr("player_effect_snow", "降雪"),
+                    tr("player_pause_shrink_cover", "歌曲暂停时缩小封面"),
+                    tr("player_pause_shrink_cover_amount", "封面缩小程度"),
+                    tr("player_cover_shadow", "添加封面阴影"),
+                    tr("player_cover_shadow_strength", "阴影强度"),
+                    tr("player_spatial_cover", "空间封面效果"),
+                    tr("player_spatial_lyrics", "空间歌词效果"),
                     tr("player_lyrics_awake", "显示歌词时屏幕常亮"),
                     tr("player_lyrics_immersive", "歌词自动沉浸"),
                     tr("experimental_features", "实验性功能"),
-                    "player", "cover", "封面", "背景", "动效",
+                    "player", "lyrics", "cover", "shadow", "封面", "阴影", "缩小", "歌词", "背景", "动效", "沉浸",
                 ),
                 target = SettingsSearchTarget.Route("now_playing_settings"),
             ),
@@ -1045,6 +1168,22 @@ internal fun buildSettingsSearchEntries(
                 target = SettingsSearchTarget.Route("lyrics_settings"),
             ),
         )
+        if (bluetoothLyricsEnabled) {
+            add(
+                SettingsSearchEntry(
+                    id = "bluetooth_lyrics_only_when_connected",
+                    category = SettingsSearchCategory.PLAYBACK,
+                    title = tr("bluetooth_lyrics_only_when_connected", "仅在蓝牙连接时显示歌词"),
+                    summary = tr(
+                        "bluetooth_lyrics_only_when_connected_summary",
+                        "开启后，仅在蓝牙音频设备连接时通过歌曲标题栏同步显示歌词",
+                    ),
+                    path = listOf(lyricsTitle, tr("lyrics_group_external_lyrics", "桌面与系统歌词")),
+                    keywords = listOf(playback, lyricsTitle, "bluetooth", "avrcp", "connected", "蓝牙", "车机", "连接"),
+                    target = SettingsSearchTarget.Route("lyrics_settings"),
+                ),
+            )
+        }
         add(
             SettingsSearchEntry(
                 id = "floating_lyrics_material",
@@ -1084,13 +1223,30 @@ internal fun buildSettingsSearchEntries(
                 keywords = listOf(
                     playback,
                     tr("audio_fade", "音频淡入淡出"),
+                    tr("aura_mix_title", "Aura Mix 智能混音"),
                     tr("aura_mix_auto", "自动计算衔接时长"),
                     tr("audio_always_play", "始终播放"),
                     tr("audio_anti_clipping", "防爆音削波保护"),
+                    tr("audio_skip_silence", "跳过静音"),
+                    tr("audio_native_mono", "单声道混音"),
+                    tr("audio_engine_mode", "音频播放引擎"),
                     tr("audio_decoder_mode", "音频解码方式"),
                     tr("audio_native_previous", "原生上一首逻辑"),
                     tr("audio_usb_exclusive", "USB 独占输出"),
-                    "ffmpeg", "dac", "usb", "fade", "auramix", "解码", "淡入淡出", "爆音",
+                    "aaudio", "native", "sinc", "replaygain", "dither", "ffmpeg", "dac", "usb", "fade", "auramix", "automix", "引擎", "原生引擎", "解码", "淡入淡出", "爆音", "混音", "节拍匹配", "交叉淡化",
+                ),
+                target = SettingsSearchTarget.Route("audio_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "aura_mix",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("aura_mix_title", "Aura Mix 智能混音"),
+                path = listOf(audioTitle),
+                keywords = listOf(
+                    playback,
+                    "auramix", "automix", "dj", "crossfade", "beat match", "智能混音", "节拍匹配", "交叉淡化",
                 ),
                 target = SettingsSearchTarget.Route("audio_settings"),
             ),
@@ -1101,7 +1257,62 @@ internal fun buildSettingsSearchEntries(
                 category = SettingsSearchCategory.PLAYBACK,
                 title = tr("audio_usb_exclusive", "USB 独占输出"),
                 path = listOf(audioTitle),
-                keywords = listOf(playback, "usb", "dac", "hifi", "bit-perfect", "无损"),
+                keywords = listOf(playback, "usb", "dac", "hifi", "bit-perfect", "无损", "uac", "独占"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_bit_perfect",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_bit_perfect", "Bit-Perfect 源码直通"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "dac", "bit-perfect", "源码直通", "无损", "直出"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_diagnostics",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_diag_caps", "硬件规格"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "dac", "uac", "xrun", "诊断", "时钟", "反馈", "采样率"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_volume_mode",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_volume_mode", "音量控制模式"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "volume", "line-out", "音量", "安全音量", "步进", "静音"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_usb_pause_on_detach",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_usb_pause_on_detach", "拔出 USB DAC 时自动暂停"),
+                path = listOf(audioTitle, tr("audio_usb_settings_title", "USB 独占输出")),
+                keywords = listOf(playback, "usb", "detach", "pause", "拔出", "暂停", "热插拔"),
+                target = SettingsSearchTarget.Route("usb_exclusive"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "audio_engine_mode",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("audio_engine_mode", "音频播放引擎"),
+                path = listOf(audioTitle),
+                keywords = listOf(
+                    playback,
+                    tr("audio_engine_media3", "Media3 引擎（默认 · 稳定兼容）"),
+                    tr("audio_engine_aura_native", "Aura 原生引擎（AAudio / C++ 64位 DSP）"),
+                    "aaudio", "mmap", "native", "media3", "sinc", "replaygain", "dither", "wsola", "loudness", "gain", "引擎", "原生引擎", "响度", "增益",
+                ),
                 target = SettingsSearchTarget.Route("audio_settings"),
             ),
         )
@@ -1131,11 +1342,105 @@ internal fun buildSettingsSearchEntries(
         )
         add(
             SettingsSearchEntry(
+                id = "scan_settings",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = scanTitle,
+                keywords = listOf(
+                    playback,
+                    tr("rescan", "重新扫描"),
+                    tr("manual_import_songs", "手动导入歌曲"),
+                    tr("missing_covers", "补全歌曲标签"),
+                    tr("library_health", "曲库体检与清理"),
+                    tr("whitelist", "白名单"),
+                    tr("whitelist_folders", "白名单文件夹"),
+                    tr("blacklist", "黑名单"),
+                    tr("filter_duration", "筛选歌曲时长"),
+                    tr("scan_filename_block", "文件名屏蔽"),
+                    tr("blocked_songs", "已屏蔽的歌曲"),
+                    "scan", "folder", "whitelist", "blacklist", "duration", "import", "扫描", "白名单", "黑名单", "手动导入", "时长过滤", "文件名屏蔽", "已屏蔽歌曲",
+                ),
+                target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "missing_covers",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("missing_covers", "补全歌曲标签"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "cover", "artwork", "tags", "封面", "标签", "补全", "缺失封面", "补全歌曲标签"),
+                target = SettingsSearchTarget.Route("missing_covers"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "library_health",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("library_health", "曲库体检与清理"),
+                summary = tr("library_health_entry_summary", "检测本地重复歌曲并按音质推荐保留项，同时排查低码率、缺标签与异常音频文件"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "duplicate", "clean", "health", "bitrate", "体检", "重复", "清理", "低码率", "音质", "重复歌曲"),
+                target = SettingsSearchTarget.Route("library_health"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "scan_rescan",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("rescan", "重新扫描"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "scan", "rescan", "全盘扫描", "部分扫描"),
+                target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "scan_manual_import",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("manual_import_songs", "手动导入歌曲"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "import", "saf", "手动导入", "选择文件"),
+                target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "scan_whitelist",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("whitelist", "白名单"),
+                summary = tr("whitelist_summary", "开启后仅显示白名单文件夹中的音乐"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, tr("whitelist_folders", "白名单文件夹"), "whitelist", "allowlist", "白名单", "文件夹"),
+                target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "scan_duration_filter",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("filter_duration", "筛选歌曲时长"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, tr("minimum_duration", "最短歌曲时长"), "duration", "时长过滤"),
+                target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "scan_filename_block",
+                category = SettingsSearchCategory.PLAYBACK,
+                title = tr("scan_filename_block", "文件名屏蔽"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "regex", "filename", "文件名", "正则", "屏蔽"),
+                target = SettingsSearchTarget.Route("scan_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
                 id = "blocked_songs",
                 category = SettingsSearchCategory.PLAYBACK,
                 title = tr("blocked_songs", "已屏蔽歌曲"),
-                path = listOf(audioTitle),
-                keywords = listOf(playback, "block", "blacklist", "屏蔽", "跳过"),
+                path = listOf(scanTitle),
+                keywords = listOf(playback, scanTitle, "block", "blacklist", "屏蔽", "跳过"),
                 target = SettingsSearchTarget.Route("blocked_songs"),
             ),
         )
@@ -1209,8 +1514,7 @@ internal fun buildSettingsSearchEntries(
                     tr("disclaimer", "免责声明"),
                     tr("privacy", "隐私政策"),
                     tr("open_source", "开源代码声明"),
-                    tr("enter_oobe", "进入 OOBE"),
-                    "version", "oobe", "github", "telegram", "qq", "版本", "协议",
+                    "version", "github", "telegram", "qq", "版本", "协议",
                 ),
                 target = SettingsSearchTarget.Route("about"),
             ),
@@ -1221,6 +1525,51 @@ internal fun buildSettingsSearchEntries(
                 category = SettingsSearchCategory.INFORMATION,
                 title = otherTitle,
                 target = SettingsSearchTarget.Route("other_settings"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = LAUNCHER_SHORTCUT_SETTINGS_ROUTE,
+                category = SettingsSearchCategory.INFORMATION,
+                title = launcherShortcutSettingsTitle(),
+                path = listOf(otherTitle, tr("other_general", "常规")),
+                keywords = listOf("长按", "桌面图标", "launcher", "long press", "ショートカット", "長押し"),
+                target = SettingsSearchTarget.Route(LAUNCHER_SHORTCUT_SETTINGS_ROUTE),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "aura_beat_lab",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("beat_lab_title", "律动实验室"),
+                path = listOf(otherTitle, tr("other_playground", "趣味体验")),
+                keywords = listOf(
+                    "rhythm", "game", "bpm", "oracle", "fortune", "ambient", "vinyl", "rain", "easter egg",
+                    "音符", "节奏", "拍速", "乐签", "白噪音", "黑胶", "雨声", "壁炉", "潮汐", "彩蛋", "小游戏", "复读",
+                    "リズム", "ゲーム", "おみくじ", "環境音",
+                ),
+                target = SettingsSearchTarget.Route("aura_beat_lab"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "listenbrainz",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("listenbrainz", "ListenBrainz"),
+                path = listOf(otherTitle, tr("other_general", "常规")),
+                keywords = listOf(information, "listenbrainz", "scrobble", "token", "听歌记录", "上报"),
+                target = SettingsSearchTarget.Route("listenbrainz"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "backup_restore",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("backup_restore", "备份与恢复"),
+                summary = tr("backup_restore_entry_summary", "按模块一键导出或恢复本地歌单、音效预设、歌词收藏、听歌档案与外观设置（不含账号凭证）"),
+                path = listOf(otherTitle, tr("other_general", "常规")),
+                keywords = listOf(information, "backup", "restore", "export", "import", "备份", "恢复", "导出", "导入", "换机"),
+                target = SettingsSearchTarget.Route("backup_restore"),
             ),
         )
         add(
@@ -1282,6 +1631,16 @@ internal fun buildSettingsSearchEntries(
                 path = listOf(otherTitle),
                 keywords = listOf("Mochi", "Ionicons", "MIUIX", "icons", "アイコン"),
                 target = SettingsSearchTarget.Route("icon_catalog"),
+            ),
+        )
+        add(
+            SettingsSearchEntry(
+                id = "enter_oobe",
+                category = SettingsSearchCategory.INFORMATION,
+                title = tr("enter_oobe", "进入首次启动引导"),
+                path = listOf(otherTitle, tr("other_interface_previews", "界面预览")),
+                keywords = listOf("oobe"),
+                target = SettingsSearchTarget.Route("other_settings"),
             ),
         )
         add(
