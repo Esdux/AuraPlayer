@@ -1022,6 +1022,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         updateSortedSongs()
         persistLocalLibrarySnapshotAsync(songs)
         refreshLibrary()
+    }
 
     /** 外部编辑器（Lyrico）保存后：先直读文件更新界面，再异步重建 MediaStore 索引。 */
     fun externalTagsEdited(song: Song) {
