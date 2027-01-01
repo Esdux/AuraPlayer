@@ -65,13 +65,17 @@ fun NowPlayingSettingsPage(padding: PaddingValues, open: (String) -> Unit = {}, 
     }
     val transition = updateTransition(state.hasBlurControl, label = "player-blur-setting")
     val blur by transition.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
+    val immersion = updateTransition(state.immersiveLyrics, label = "player-immersive-setting")
+    val immersionBlur by immersion.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     val fullScreen = updateTransition(state.theme == PlayerTheme.FULLSCREEN, label = "player-glass-setting")
     val glassBlur by fullScreen.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
     // 「Material 混色强度」跟页面背景走：背景覆盖主题时始终可调，主题本身是 Material 时也保留（老行为不变）
     val mixSetting = updateTransition(state.backgroundOverride || state.theme == PlayerTheme.MATERIAL, label = "player-material-mix-setting")
     val mixBlur by mixSetting.animateFloat(transitionSpec = { tween(220) }, label = "blur") { if (it) 0f else 8f }
+    var pendingLyricTheme by remember { mutableStateOf<LyricTheme?>(null) }
     var pendingSpatialNotice by remember { mutableStateOf(false) }
     var pendingSpatialCoverNotice by remember { mutableStateOf(false) }
+    val lyricThemeItems = lyricThemeLabels()
     val selectedDepthModel = SpatialDepthModel.byId(state.spatialCoverDepthModel)
     val selectedMattingModel = SpatialMattingModel.byId(state.spatialCoverMattingModel)
     val spatialModelsReady = remember(context, selectedDepthModel, selectedMattingModel, state.spatialCover) {
