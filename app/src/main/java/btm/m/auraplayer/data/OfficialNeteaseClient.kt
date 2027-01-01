@@ -194,6 +194,7 @@ internal class OfficialNeteaseClient(
                 sourceName = value("source", "list"),
                 bitrateKbps = value("bitrate", "320").toIntOrNull() ?: 320,
                 level = value("level", "exhigh"),
+                endReason = value("end", "interrupt"),
                 uploadOrigin = clientlog3Origin,
                 deviceName = deviceName(),
                 eapiOrigin = eapiOrigin,
